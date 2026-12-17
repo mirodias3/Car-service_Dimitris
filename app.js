@@ -2,26 +2,29 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '8 · 17/12/2026';
+const APP_VERSION = '9 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
-  { name: 'Λάδια κινητήρα',        km: 7500,   months: 12 },
-  { name: 'Φίλτρο λαδιού',         km: 7500,   months: 12 },
-  { name: 'Φίλτρο αέρα',           km: 30000,  months: 24 },
-  { name: 'Φίλτρο καμπίνας',       km: 20000,  months: 12 },
-  { name: 'Μπουζί',                km: 60000,  months: 48 },
-  { name: 'Υγρό φρένων',           km: null,   months: 24 },
-  { name: 'Ψυκτικό υγρό',          km: 100000, months: 60 },
-  { name: 'Ιμάντας χρονισμού',     km: 120000, months: 72 },
-  { name: 'Τακάκια φρένων',        km: 40000,  months: 36 },
-  { name: 'Δίσκοι φρένων',         km: 80000,  months: 60 },
-  { name: 'Μπαταρία',              km: null,   months: 48 },
-  { name: 'Ελαστικά',              km: 50000,  months: 60 },
-  { name: 'Ευθυγράμμιση',          km: 30000,  months: 24 },
-  { name: 'Αμορτισέρ',             km: 80000,  months: 72 },
-  { name: 'Λάδι κιβωτίου',         km: 80000,  months: 60 },
-  { name: 'ΚΤΕΟ',                  km: null,   months: 24 }
+  { name: 'Λάδια + φίλτρο λαδιού', km: 7500, months: 12, source: 'Toyota EU: 15.000 χλμ/12 μήνες (βαριά χρήση 7.500/6)· προτίμηση ιδιοκτήτη 7.500/12.' },
+  { name: 'Φίλτρο αέρα', km: 45000, months: 48, source: 'Toyota EU: 45.000 χλμ/48 μήνες.' },
+  { name: 'Φίλτρο καμπίνας', km: 30000, months: 24, source: 'Toyota EU: ~30.000 χλμ/24 μήνες.' },
+  { name: 'Μπουζί', km: 90000, months: null, source: 'Toyota EU: ιριδίου 90.000 χλμ.' },
+  { name: 'Τακάκια εμπρός', km: null, months: null, source: 'Toyota: μόνο έλεγχος 12 μήνες. Αλλαγή με φθορά (<3mm).' },
+  { name: 'Τακάκια πίσω', km: null, months: null, source: 'Toyota: μόνο έλεγχος 12 μήνες. Αλλαγή με φθορά.' },
+  { name: 'Δίσκοι εμπρός', km: null, months: null, source: 'Toyota: μόνο έλεγχος. Αλλαγή στο MIN TH.' },
+  { name: 'Δίσκοι πίσω', km: null, months: null, source: 'Toyota: μόνο έλεγχος. Αλλαγή στο MIN TH.' },
+  { name: 'Υγρό φρένων', km: null, months: 24, source: 'Toyota EU: 24 μήνες.' },
+  { name: 'Ψυκτικό υγρό', km: 60000, months: 36, source: 'Toyota LLC: 60.000/36, μετά 30.000/24· S-LLC 150.000/90.000.' },
+  { name: 'Μπαταρία', km: null, months: 48, source: 'Toyota: μόνο έλεγχος· πρακτική ζωή 3–5 έτη.' },
+  { name: 'Ελαστικά εμπρός', km: 50000, months: 60, source: 'Έλεγχος/εναλλαγή· πρακτική αλλαγή έως 10 έτη/φθορά.' },
+  { name: 'Ελαστικά πίσω', km: 50000, months: 60, source: 'Έλεγχος/εναλλαγή· πρακτική αλλαγή έως 10 έτη/φθορά.' },
+  { name: 'Αμορτισέρ', km: null, months: null, source: 'Toyota: έλεγχος ανάρτησης 24 μήνες· KYB αλλαγή ~80.000 χλμ.' },
+  { name: 'Ευθυγράμμιση', km: 20000, months: 24, source: 'Πρακτική: κάθε χρόνο/16.000–19.000 χλμ.' },
+  { name: 'Βαλβολίνες (κιβώτιο)', km: 80000, months: 48, source: 'Toyota: έλεγχος 48 μήνες· πρακτική 48.000–97.000 χλμ.' },
+  { name: 'Ιμάντας/καδένα χρονισμού', km: null, months: null, source: 'Καδένα: χωρίς αλλαγή. Ιμάντας: όριο κατασκευαστή.' },
+  { name: 'ΚΤΕΟ', km: null, months: 24, source: 'Νομική υποχρέωση 24 μήνες.' },
+  { name: 'Τέλη κυκλοφορίας', km: null, months: 12, source: 'Ετήσια.' }
 ];
 
 /* Λέξεις-κλειδιά (ελληνικά) για αναγνώριση εργασιών σε σημειώσεις Joplin */
@@ -561,7 +564,7 @@ function openVehicleForm(existing) {
         vin,
         odometer: odo,
         odometerLog: odo != null ? [{ date: todayISO(), km: odo }] : [],
-        tasks: DEFAULT_TASKS.map((t) => ({ id: uid(), name: t.name, km: t.km, months: t.months, snoozeDate: null, snoozeKm: null }))
+        tasks: DEFAULT_TASKS.map((t) => ({ id: uid(), name: t.name, km: t.km, months: t.months, source: t.source || '', snoozeDate: null, snoozeKm: null }))
       });
     }
     saveState(); closeModal(); render();
@@ -726,6 +729,7 @@ function openTaskMenu(v, task) {
   const st = taskStatus(v, task);
   openModal('<h2>' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
     '<p class="task-meta">' + dueText(v, task, st) + '</p>' +
+    (task.source ? '<p class="task-meta">📖 ' + esc(task.source) + '</p>' : '') +
     '<div class="btn-row">' +
     '<button class="btn primary" id="tm-done">✓ Έγινε τώρα</button>' +
     '<button class="btn" id="tm-inspect">🔍 Έλεγχος έγινε — OK, χωρίς αλλαγή</button>' +
@@ -771,6 +775,7 @@ function openTaskEdit(v, task) {
     '<div class="field-row"><label class="field">Έλεγχος κάθε (χλμ)<input id="te-ikm" type="number" inputmode="numeric" value="' + (task.inspectKm ?? '') + '" placeholder="κενό = προεπιλογή"></label>' +
     '<label class="field">Έλεγχος κάθε (μήνες)<input id="te-imo" type="number" inputmode="numeric" value="' + (task.inspectMonths ?? '') + '" placeholder="κενό = προεπιλογή"></label></div>' +
     '<p class="task-meta">Για δουλειές που κρίνονται με οπτικό έλεγχο (τακάκια, ελαστικά κ.λπ.): κάθε πότε να ξαναελέγχεται αν δεν χρειάζεται αλλαγή.</p>' +
+    '<label class="field">Πηγή διαστήματος (κατασκευαστής/πρακτική)<textarea id="te-source" rows="2">' + esc(task.source || '') + '</textarea></label>' +
     '<div class="btn-row"><button class="btn primary" id="te-save">Αποθήκευση</button>' +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
   document.getElementById('te-save').addEventListener('click', () => {
@@ -780,8 +785,9 @@ function openTaskEdit(v, task) {
     const months = parseNum(document.getElementById('te-months').value);
     const ikm = parseNum(document.getElementById('te-ikm').value);
     const imo = parseNum(document.getElementById('te-imo').value);
-    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; }
+    const src = document.getElementById('te-source').value.trim();
+    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, snoozeDate: null, snoozeKm: null });
+    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; }
     saveState(); closeModal(); render();
   });
 }
@@ -1140,7 +1146,7 @@ function loadDemo() {
     odometerLog: [
       { date: '2025-06-10', km: 131000 }, { date: '2025-12-10', km: 137500 }, { date: '2026-06-10', km: 142300 }
     ],
-    tasks: DEFAULT_TASKS.map((t) => ({ id: uid(), name: t.name, km: t.km, months: t.months, snoozeDate: null, snoozeKm: null }))
+    tasks: DEFAULT_TASKS.map((t) => ({ id: uid(), name: t.name, km: t.km, months: t.months, source: t.source || '', snoozeDate: null, snoozeKm: null }))
   };
   const tid = (name) => (v.tasks.find((t) => t.name === name) || {}).id || null;
   const H = (taskName, date, km, cost, parts, notes) => ({
