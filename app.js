@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '7 · 17/12/2026';
+const APP_VERSION = '8 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -160,9 +160,27 @@ function parseNum(v) {
 /* ---------- Μηχανή κατάστασης (status engine) ---------- */
 function vehicleById(id) { return state.vehicles.find((v) => v.id === id) || null; }
 
+const INSPECT_DEFAULTS = [
+  [/Τακάκια/, 15000, 12], [/Δίσκοι/, 30000, 24], [/Ελαστικά/, 10000, 12],
+  [/Ευθυγράμμιση/, 20000, 24], [/Αμορτισέρ/, 30000, 24], [/Μπαταρία/, null, 12],
+  [/Καδένα/, 100000, 60], [/Ιμάντας/, 30000, 24]
+];
+function inspectInterval(task) {
+  if (task.inspectKm !== undefined || task.inspectMonths !== undefined)
+    return { km: task.inspectKm ?? null, months: task.inspectMonths ?? null };
+  for (const [re, km, mo] of INSPECT_DEFAULTS) if (re.test(task.name)) return { km, months: mo };
+  return { km: null, months: null };
+}
+function lastInspectionForTask(vehicleId, task) {
+  const entries = state.history.filter((h) =>
+    h.vehicleId === vehicleId && h.kind === 'inspection' && h.taskId === task.id);
+  if (!entries.length) return null;
+  entries.sort((a, b) => (a.date < b.date ? 1 : -1) || ((b.km || 0) - (a.km || 0)));
+  return entries[0];
+}
 function lastEntryForTask(vehicleId, task) {
   const entries = state.history.filter((h) =>
-    h.vehicleId === vehicleId && (h.taskId === task.id || h.taskName === task.name));
+    h.vehicleId === vehicleId && h.kind !== 'inspection' && (h.taskId === task.id || h.taskName === task.name));
   if (!entries.length) return null;
   entries.sort((a, b) => (a.date < b.date ? 1 : -1) || ((b.km || 0) - (a.km || 0)));
   return entries[0];
@@ -211,18 +229,44 @@ function taskStatus(vehicle, task) {
 
   const overdue = (effRemDays != null && effRemDays < 0) || (effRemKm != null && effRemKm < 0);
   const soon = !overdue && ((effRemDays != null && effRemDays <= 30) || (effRemKm != null && effRemKm <= 500));
-  const status = overdue ? 'overdue' : (soon ? 'soon' : 'ok');
-  const sortKey = overdue ? 0 : (soon ? 1 : 2);
+
+  /* Έλεγχος χωρίς αντικατάσταση: ο τελευταίος έλεγχος OK μεταθέτει την κρίση στον επόμενο έλεγχο */
+  const insp = lastInspectionForTask(vehicle.id, task);
+  const iv = inspectInterval(task);
+  let nextInspectDate = null, nextInspectKm = null, inspectDue = false, inspectedOk = false;
+  if (insp && insp.date >= last.date) {
+    nextInspectDate = task.nextInspectDate || (iv.months ? addMonths(insp.date, iv.months) : null);
+    nextInspectKm = task.nextInspectKm != null ? task.nextInspectKm : (iv.km && insp.km != null ? insp.km + iv.km : null);
+    const iRemDays = nextInspectDate ? daysBetween(today, nextInspectDate) : null;
+    const iRemKm = (nextInspectKm != null && vehicle.odometer != null) ? nextInspectKm - vehicle.odometer : null;
+    inspectDue = (iRemDays != null && iRemDays < 0) || (iRemKm != null && iRemKm < 0);
+    inspectedOk = !inspectDue;
+  } else if (iv.km || iv.months) {
+    nextInspectDate = iv.months && last.date ? addMonths(last.date, iv.months) : null;
+    nextInspectKm = iv.km && last.km != null ? last.km + iv.km : null;
+    const iRemDays = nextInspectDate ? daysBetween(today, nextInspectDate) : null;
+    const iRemKm = (nextInspectKm != null && vehicle.odometer != null) ? nextInspectKm - vehicle.odometer : null;
+    inspectDue = (iRemDays != null && iRemDays < 0) || (iRemKm != null && iRemKm < 0);
+  }
+
+  let status, sortKey;
+  if (inspectedOk) { status = 'ok'; sortKey = 2; }
+  else if (inspectDue && !overdue) { status = 'inspect'; sortKey = 1; }
+  else if (inspectDue && overdue) { status = 'inspect'; sortKey = 0; }
+  else if (overdue) { status = 'overdue'; sortKey = 0; }
+  else if (soon) { status = 'soon'; sortKey = 1; }
+  else { status = 'ok'; sortKey = 2; }
   const urgency = Math.min(
     effRemDays != null ? effRemDays : 99999,
     effRemKm != null ? effRemKm / 15 : 99999);
-  return { status, last, dueDate, dueKm, remKm, remDays, estDate, sortKey, urgency };
+  return { status, last, dueDate, dueKm, remKm, remDays, estDate, sortKey, urgency, insp, nextInspectDate, nextInspectKm, inspectedOk };
 }
 
 function statusChip(st) {
   if (st.status === 'overdue') return '<span class="chip overdue">Εκπρόθεσμη</span>';
   if (st.status === 'soon') return '<span class="chip soon">Πλησιάζει</span>';
-  if (st.status === 'ok') return '<span class="chip ok">ΟΚ</span>';
+  if (st.status === 'inspect') return '<span class="chip soon">🔍 Ώρα για έλεγχο</span>';
+  if (st.status === 'ok') return '<span class="chip ok">' + (st.inspectedOk ? 'Ελέγχθηκε OK' : 'ΟΚ') + '</span>';
   return '<span class="chip unknown">Χωρίς ιστορικό</span>';
 }
 
@@ -240,6 +284,13 @@ function dueText(vehicle, task, st) {
   if (rem.length) parts.push(rem.join(' · '));
   if (st.estDate && st.remKm != null && st.remKm >= 0) parts.push('εκτίμηση λήξης χλμ: ~' + fmtDate(st.estDate));
   if (task.snoozeDate || task.snoozeKm != null) parts.push('⏸ αναβολή ενεργή');
+  if (st.insp) parts.push('🔍 Τελευταίος έλεγχος: ' + fmtDate(st.insp.date) + (st.insp.km != null ? ' · ' + fmtKm(st.insp.km) : '') + ' — OK, χωρίς αλλαγή');
+  if (st.nextInspectDate || st.nextInspectKm != null) {
+    const np = [];
+    if (st.nextInspectDate) np.push(fmtDate(st.nextInspectDate));
+    if (st.nextInspectKm != null) np.push(fmtKm(st.nextInspectKm));
+    parts.push('Επόμενος έλεγχος: ' + np.join(' ή '));
+  }
   return parts.join('<br>');
 }
 
@@ -608,6 +659,37 @@ function openHistoryForm(vehicleId, presetTaskId) {
   });
 }
 
+function openInspectForm(v, task) {
+  const iv = inspectInterval(task);
+  openModal('<h2>🔍 Έλεγχος: ' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
+    '<p class="task-meta">Καταγράφει ότι ελέγχθηκε και δεν χρειάζεται αντικατάσταση. Η εφαρμογή θα σου ζητήσει ξανά έλεγχο στο διάστημα που ορίζεις εδώ (προεπιλογή από τον κατασκευαστή/πρακτική, αλλάζεις ό,τι θέλεις).</p>' +
+    '<div class="field-row"><label class="field">Ημερομηνία ελέγχου<input id="if-date" type="date" value="' + todayISO() + '"></label>' +
+    '<label class="field">Χιλιόμετρα<input id="if-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label></div>' +
+    '<div class="field-row"><label class="field">Επόμενος έλεγχος σε (χλμ)<input id="if-nextkm" type="number" inputmode="numeric" value="' + (iv.km ?? '') + '" placeholder="κενό = χωρίς όριο"></label>' +
+    '<label class="field">Επόμενος έλεγχος σε (μήνες)<input id="if-nextmo" type="number" inputmode="numeric" value="' + (iv.months ?? '') + '" placeholder="κενό = χωρίς όριο"></label></div>' +
+    '<label class="field">Σημειώσεις ελέγχου (π.χ. πάχος τακακιών)<textarea id="if-notes" rows="2"></textarea></label>' +
+    '<div class="btn-row"><button class="btn primary" id="if-save">Καταχώρηση ελέγχου</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('if-save').addEventListener('click', () => {
+    const km = parseNum(document.getElementById('if-km').value);
+    const date = document.getElementById('if-date').value || todayISO();
+    const nkm = parseNum(document.getElementById('if-nextkm').value);
+    const nmo = parseNum(document.getElementById('if-nextmo').value);
+    state.history.push({
+      id: uid(), vehicleId: v.id, taskId: task.id, taskName: task.name + ' (έλεγχος)', kind: 'inspection',
+      date, km, cost: null, parts: '', notes: document.getElementById('if-notes').value.trim(), photoIds: []
+    });
+    task.inspectKm = nkm; task.inspectMonths = nmo;
+    task.nextInspectKm = (nkm != null && km != null) ? km + nkm : null;
+    task.nextInspectDate = nmo ? addMonths(date, nmo) : null;
+    if (km != null && (v.odometer == null || km > v.odometer)) {
+      v.odometer = km; v.odometerLog = v.odometerLog || [];
+      v.odometerLog.push({ date, km });
+    }
+    saveState(); closeModal(); render();
+  });
+}
+
 function openDoneForm(v, task) {
   openModal('<h2>✓ Έγινε: ' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
     '<div class="field-row"><label class="field">Ημερομηνία<input id="df-date" type="date" value="' + todayISO() + '"></label>' +
@@ -631,7 +713,7 @@ function openDoneForm(v, task) {
       const pid = uid(); await photoPut(pid, f); entry.photoIds.push(pid);
     }
     state.history.push(entry);
-    task.snoozeDate = null; task.snoozeKm = null;
+    task.snoozeDate = null; task.snoozeKm = null; task.nextInspectDate = null; task.nextInspectKm = null;
     if (km != null && (v.odometer == null || km > v.odometer)) {
       v.odometer = km; v.odometerLog = v.odometerLog || [];
       v.odometerLog.push({ date, km });
@@ -646,6 +728,7 @@ function openTaskMenu(v, task) {
     '<p class="task-meta">' + dueText(v, task, st) + '</p>' +
     '<div class="btn-row">' +
     '<button class="btn primary" id="tm-done">✓ Έγινε τώρα</button>' +
+    '<button class="btn" id="tm-inspect">🔍 Έλεγχος έγινε — OK, χωρίς αλλαγή</button>' +
     '<button class="btn" id="tm-parts">🔎 Εύρεση ανταλλακτικού</button>' +
     '<button class="btn" id="tm-snooze30">⏸ Αναβολή +30 ημέρες</button>' +
     '<button class="btn" id="tm-snooze500">⏸ Αναβολή +500 χλμ</button>' +
@@ -654,6 +737,7 @@ function openTaskMenu(v, task) {
     '<button class="btn danger" id="tm-delete">Διαγραφή εργασίας</button>' +
     '<button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
   document.getElementById('tm-done').addEventListener('click', () => openDoneForm(v, task));
+  document.getElementById('tm-inspect').addEventListener('click', () => openInspectForm(v, task));
   document.getElementById('tm-parts').addEventListener('click', () => openPartSearch(v, task.name.toLowerCase()));
   document.getElementById('tm-snooze30').addEventListener('click', () => {
     const base = st.dueDate && st.dueDate > todayISO() ? st.dueDate : todayISO();
@@ -684,6 +768,9 @@ function openTaskEdit(v, task) {
     '<div class="field-row"><label class="field">Κάθε (χλμ)<input id="te-km" type="number" inputmode="numeric" value="' + (task.km ?? '') + '" placeholder="κενό = χωρίς όριο χλμ"></label>' +
     '<label class="field">Κάθε (μήνες)<input id="te-months" type="number" inputmode="numeric" value="' + (task.months ?? '') + '" placeholder="κενό = χωρίς όριο χρόνου"></label></div>' +
     '<p class="task-meta">Η εργασία λήγει όποιο όριο έρθει πρώτο. Παράδειγμα: λάδια 7500 χλμ / 12 μήνες.</p>' +
+    '<div class="field-row"><label class="field">Έλεγχος κάθε (χλμ)<input id="te-ikm" type="number" inputmode="numeric" value="' + (task.inspectKm ?? '') + '" placeholder="κενό = προεπιλογή"></label>' +
+    '<label class="field">Έλεγχος κάθε (μήνες)<input id="te-imo" type="number" inputmode="numeric" value="' + (task.inspectMonths ?? '') + '" placeholder="κενό = προεπιλογή"></label></div>' +
+    '<p class="task-meta">Για δουλειές που κρίνονται με οπτικό έλεγχο (τακάκια, ελαστικά κ.λπ.): κάθε πότε να ξαναελέγχεται αν δεν χρειάζεται αλλαγή.</p>' +
     '<div class="btn-row"><button class="btn primary" id="te-save">Αποθήκευση</button>' +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
   document.getElementById('te-save').addEventListener('click', () => {
@@ -691,8 +778,10 @@ function openTaskEdit(v, task) {
     if (!name) { alert('Δώσε όνομα εργασίας.'); return; }
     const km = parseNum(document.getElementById('te-km').value);
     const months = parseNum(document.getElementById('te-months').value);
-    if (isNew) v.tasks.push({ id: uid(), name, km, months, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; }
+    const ikm = parseNum(document.getElementById('te-ikm').value);
+    const imo = parseNum(document.getElementById('te-imo').value);
+    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, snoozeDate: null, snoozeKm: null });
+    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; }
     saveState(); closeModal(); render();
   });
 }
