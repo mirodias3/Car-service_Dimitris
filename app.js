@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '5 · 17/12/2026';
+const APP_VERSION = '6 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -288,37 +288,32 @@ function renderHome() {
   const sum = document.getElementById('summary');
   fr.classList.toggle('hidden', state.vehicles.length > 0);
   sum.innerHTML = '';
+  if (state.vehicles.length) {
+    const h = document.createElement('h2');
+    h.className = 'picker-title';
+    h.textContent = 'Διάλεξε αυτοκίνητο';
+    sum.appendChild(h);
+  }
   state.vehicles.forEach((v) => {
-    const card = document.createElement('div');
-    card.className = 'vehicle-card';
     const rows = v.tasks.map((t) => ({ t, st: taskStatus(v, t) }))
       .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
     const overdueCount = rows.filter((r) => r.st.status === 'overdue').length;
     const soonCount = rows.filter((r) => r.st.status === 'soon').length;
-    let html = '<div class="vehicle-head" data-open="' + v.id + '"><div>' +
-      '<h2>🚗 ' + esc(v.name) + '</h2>' +
+    const nextRow = rows.find((r) => r.st.status === 'overdue' || r.st.status === 'soon');
+    const card = document.createElement('div');
+    card.className = 'vehicle-card picker-card';
+    card.setAttribute('data-open', v.id);
+    card.innerHTML =
+      '<div class="picker-main"><h2>🚗 ' + esc(v.name) + '</h2>' +
       '<div class="vehicle-sub">' + esc([v.model, v.year, v.plate].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="vehicle-sub">' +
         (overdueCount ? '<b style="color:var(--red)">' + overdueCount + ' εκπρόθεσμες</b> ' : '') +
         (soonCount ? '<b style="color:var(--amber)">' + soonCount + ' πλησιάζουν</b>' : '') +
         (!overdueCount && !soonCount ? 'Όλα εντάξει ✓' : '') +
-      '</div></div>' +
-      '<div class="odo">' + fmtKm(v.odometer) + '</div></div>';
-    rows.forEach(({ t, st }) => {
-      html += '<div class="task-row">' +
-        '<button class="tick-btn" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>' +
-        '<div class="task-main"><div class="task-name">' + esc(t.name) + '</div>' +
-        '<div class="task-meta">' + dueText(v, t, st) + '</div></div>' +
-        statusChip(st) +
-        '<button class="mini-btn" data-parts="' + v.id + '|' + t.id + '" title="Εύρεση ανταλλακτικού">🔎</button>' +
-        '<button class="mini-btn" data-taskmenu="' + v.id + '|' + t.id + '" title="Επιλογές">⋯</button>' +
-        '</div>';
-    });
-    html += '<div class="btn-row">' +
-      '<button class="btn small" data-odo="' + v.id + '">🔢 Χιλιόμετρα</button>' +
-      '<button class="btn small" data-open="' + v.id + '">📋 Ιστορικό & λεπτομέρειες</button>' +
-      '<button class="btn small" data-addhist="' + v.id + '">➕ Καταχώρηση</button></div>';
-    card.innerHTML = html;
+      '</div>' +
+      (nextRow ? '<div class="vehicle-sub">Επόμενη δουλειά: <b>' + esc(nextRow.t.name) + '</b></div>' : '') +
+      '</div>' +
+      '<div class="picker-side"><div class="odo">' + fmtKm(v.odometer) + '</div><div class="picker-arrow">›</div></div>';
     sum.appendChild(card);
   });
   bindHomeEvents(sum);
@@ -376,6 +371,21 @@ function renderVehicleDetail(v) {
     '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
     '</div></div>';
 
+  const taskRows = v.tasks.map((t) => ({ t, st: taskStatus(v, t) }))
+    .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
+  html += '<div class="card"><h3>🧰 Δουλειές service</h3>';
+  taskRows.forEach(({ t, st }) => {
+    html += '<div class="task-row">' +
+      '<button class="tick-btn" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>' +
+      '<div class="task-main"><div class="task-name">' + esc(t.name) + '</div>' +
+      '<div class="task-meta">' + dueText(v, t, st) + '</div></div>' +
+      statusChip(st) +
+      '<button class="mini-btn" data-parts="' + v.id + '|' + t.id + '" title="Εύρεση ανταλλακτικού">🔎</button>' +
+      '<button class="mini-btn" data-taskmenu="' + v.id + '|' + t.id + '" title="Επιλογές">⋯</button>' +
+      '</div>';
+  });
+  html += '</div>';
+
   html += '<div class="card"><h3>💶 Κόστος ανά έτος</h3>';
   if (!years.length) html += '<p class="empty">Δεν υπάρχουν καταχωρήσεις ακόμη.</p>';
   years.forEach((y) => {
@@ -406,6 +416,18 @@ function renderVehicleDetail(v) {
   document.getElementById('vd-addhist').addEventListener('click', () => openHistoryForm(v.id));
   document.getElementById('vd-edit').addEventListener('click', () => openVehicleForm(v));
   document.getElementById('vd-tasks').addEventListener('click', () => openTasksEditor(v));
+  el.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-tick').split('|')[1];
+    openDoneForm(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-parts]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-parts').split('|')[1];
+    openPartSearch(v, v.tasks.find((t) => t.id === tid).name.toLowerCase());
+  }));
+  el.querySelectorAll('[data-taskmenu]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-taskmenu').split('|')[1];
+    openTaskMenu(v, v.tasks.find((t) => t.id === tid));
+  }));
   el.querySelectorAll('[data-histmenu]').forEach((b) => b.addEventListener('click', () =>
     openHistoryMenu(state.history.find((h) => h.id === b.getAttribute('data-histmenu')))));
   hist.forEach((h) => { if (h.photoIds && h.photoIds.length) loadThumbs(h); });
