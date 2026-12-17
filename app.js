@@ -1,0 +1,1035 @@
+'use strict';
+/* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
+
+const LS_KEY = 'carServiceApp.v1';
+const DAY = 86400000;
+
+const DEFAULT_TASKS = [
+  { name: 'Λάδια κινητήρα',        km: 7500,   months: 12 },
+  { name: 'Φίλτρο λαδιού',         km: 7500,   months: 12 },
+  { name: 'Φίλτρο αέρα',           km: 30000,  months: 24 },
+  { name: 'Φίλτρο καμπίνας',       km: 20000,  months: 12 },
+  { name: 'Μπουζί',                km: 60000,  months: 48 },
+  { name: 'Υγρό φρένων',           km: null,   months: 24 },
+  { name: 'Ψυκτικό υγρό',          km: 100000, months: 60 },
+  { name: 'Ιμάντας χρονισμού',     km: 120000, months: 72 },
+  { name: 'Τακάκια φρένων',        km: 40000,  months: 36 },
+  { name: 'Δίσκοι φρένων',         km: 80000,  months: 60 },
+  { name: 'Μπαταρία',              km: null,   months: 48 },
+  { name: 'Ελαστικά',              km: 50000,  months: 60 },
+  { name: 'Ευθυγράμμιση',          km: 30000,  months: 24 },
+  { name: 'Αμορτισέρ',             km: 80000,  months: 72 },
+  { name: 'Λάδι κιβωτίου',         km: 80000,  months: 60 },
+  { name: 'ΚΤΕΟ',                  km: null,   months: 24 }
+];
+
+/* Λέξεις-κλειδιά (ελληνικά) για αναγνώριση εργασιών σε σημειώσεις Joplin */
+const TASK_KEYWORDS = [
+  ['Λάδια κινητήρα',   ['λάδια', 'λαδια', 'αλλαγή λαδιών', 'αλλαγη λαδιων', 'oil']],
+  ['Φίλτρο λαδιού',    ['φίλτρο λαδιού', 'φιλτρο λαδιου', 'φίλτρο λαδιών']],
+  ['Φίλτρο αέρα',      ['φίλτρο αέρα', 'φιλτρο αερα']],
+  ['Φίλτρο καμπίνας',  ['φίλτρο καμπίνας', 'φιλτρο καμπινας', 'φίλτρο γύρης']],
+  ['Μπουζί',           ['μπουζί', 'μπουζι', 'spark']],
+  ['Υγρό φρένων',      ['υγρό φρένων', 'υγρο φρενων', 'υγρό φρενών']],
+  ['Ψυκτικό υγρό',     ['αντιψυκτικό', 'αντιψυκτικο', 'ψυκτικό', 'ψυκτικο', 'παραφλού']],
+  ['Ιμάντας χρονισμού',['ιμάντας χρονισμού', 'ιμαντας χρονισμου', 'ιμάντα χρονισμού', 'timing belt']],
+  ['Τακάκια φρένων',   ['τακάκια', 'τακακια']],
+  ['Δίσκοι φρένων',    ['δίσκοι', 'δισκοι', 'δίσκους']],
+  ['Μπαταρία',         ['μπαταρία', 'μπαταρια', 'battery']],
+  ['Ελαστικά',         ['ελαστικά', 'ελαστικα', 'λάστιχα', 'λαστιχα', 'ζυγοστάθμιση']],
+  ['Ευθυγράμμιση',     ['ευθυγράμμιση', 'ευθυγραμμιση']],
+  ['Αμορτισέρ',        ['αμορτισέρ', 'αμορτισερ']],
+  ['Λάδι κιβωτίου',    ['λάδι κιβωτίου', 'λαδι κιβωτιου', 'βαλβολίνη', 'βαλβολινη', 'κιβώτιο', 'κιβωτιο']],
+  ['ΚΤΕΟ',             ['κτεο', 'κτέο']],
+  ['Συμπλέκτης',       ['συμπλέκτης', 'συμπλεκτης', 'δίσκος συμπλέκτη']],
+  ['Διαφορικό',        ['διαφορικό', 'διαφορικο']],
+  ['Αντλία νερού',     ['αντλία νερού', 'αντλια νερου']],
+  ['Θερμοστάτης',      ['θερμοστάτης', 'θερμοστατης']]
+];
+
+let state = loadState();
+let currentVehicleId = null;
+
+function uid() { return 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) { const s = JSON.parse(raw); if (s && s.vehicles && s.history) return s; }
+  } catch (e) { /* ignore */ }
+  return { vehicles: [], history: [] };
+}
+function saveState() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+
+/* ---------- IndexedDB για φωτογραφίες ---------- */
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('carServicePhotos', 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore('photos'); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function photoPut(id, blob) {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('photos', 'readwrite');
+    tx.objectStore('photos').put(blob, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function photoGet(id) {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('photos', 'readonly').objectStore('photos').get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function photoDelete(id) {
+  const db = await idbOpen();
+  return new Promise((resolve) => {
+    const tx = db.transaction('photos', 'readwrite');
+    tx.objectStore('photos').delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+function blobToDataURL(blob) {
+  return new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.readAsDataURL(blob);
+  });
+}
+function dataURLToBlob(dataURL) {
+  const parts = dataURL.split(',');
+  const mime = (parts[0].match(/:(.*?);/) || [])[1] || 'image/jpeg';
+  const bin = atob(parts[1]);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
+}
+
+/* ---------- Βοηθητικά ημερομηνιών/αριθμών ---------- */
+function todayISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function fmtDate(iso) {
+  if (!iso) return '—';
+  const p = iso.split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso;
+}
+function fmtKm(n) {
+  if (n == null || isNaN(n)) return '—';
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' χλμ';
+}
+function fmtMoney(n) {
+  if (n == null || isNaN(n)) return '';
+  return n.toFixed(2).replace('.', ',') + ' €';
+}
+function addMonths(iso, months) {
+  const d = new Date(iso + 'T00:00:00');
+  d.setMonth(d.getMonth() + months);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function daysBetween(isoA, isoB) {
+  return Math.round((new Date(isoB + 'T00:00:00') - new Date(isoA + 'T00:00:00')) / DAY);
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function parseNum(v) {
+  if (v === '' || v == null) return null;
+  const n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.'));
+  return isNaN(n) ? null : n;
+}
+
+/* ---------- Μηχανή κατάστασης (status engine) ---------- */
+function vehicleById(id) { return state.vehicles.find((v) => v.id === id) || null; }
+
+function lastEntryForTask(vehicleId, task) {
+  const entries = state.history.filter((h) =>
+    h.vehicleId === vehicleId && (h.taskId === task.id || h.taskName === task.name));
+  if (!entries.length) return null;
+  entries.sort((a, b) => (a.date < b.date ? 1 : -1) || ((b.km || 0) - (a.km || 0)));
+  return entries[0];
+}
+
+/* Μέσος όρος χλμ/μήνα από ιστορικό χιλιομέτρων + καταχωρήσεις */
+function avgKmPerMonth(vehicle) {
+  const pts = [];
+  (vehicle.odometerLog || []).forEach((o) => { if (o.date && o.km != null) pts.push(o); });
+  state.history.filter((h) => h.vehicleId === vehicle.id && h.date && h.km != null)
+    .forEach((h) => pts.push({ date: h.date, km: h.km }));
+  if (vehicle.odometer != null) pts.push({ date: todayISO(), km: vehicle.odometer });
+  if (pts.length < 2) return null;
+  pts.sort((a, b) => (a.date < b.date ? -1 : 1));
+  const first = pts[0], last = pts[pts.length - 1];
+  const days = daysBetween(first.date, last.date);
+  if (days < 20 || last.km <= first.km) return null;
+  return (last.km - first.km) / (days / 30.44);
+}
+
+/* Επιστρέφει {status:'ok'|'soon'|'overdue'|'unknown', last, dueDate, dueKm, remKm, remDays, estDate, sortKey} */
+function taskStatus(vehicle, task) {
+  const last = lastEntryForTask(vehicle.id, task);
+  if (!last) return { status: 'unknown', last: null, sortKey: 3 };
+  const today = todayISO();
+  let dueDate = null, dueKm = null, remKm = null, remDays = null, estDate = null;
+
+  if (task.months && last.date) dueDate = addMonths(last.date, task.months);
+  if (task.km && last.km != null) dueKm = last.km + task.km;
+  if (dueKm != null && vehicle.odometer != null) remKm = dueKm - vehicle.odometer;
+  if (dueDate) remDays = daysBetween(today, dueDate);
+
+  /* Εκτίμηση ημερομηνίας λήξης χλμ με βάση μέσο όρο */
+  if (remKm != null) {
+    const avg = avgKmPerMonth(vehicle);
+    if (avg && avg > 0) {
+      const d = new Date(Date.now() + (remKm / avg) * 30.44 * DAY);
+      estDate = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+  }
+
+  /* Αναβολή (snooze): μεταθέτει την ενεργή λήξη */
+  let effRemDays = remDays, effRemKm = remKm;
+  if (task.snoozeDate) effRemDays = daysBetween(today, task.snoozeDate);
+  if (task.snoozeKm != null && vehicle.odometer != null) effRemKm = task.snoozeKm - vehicle.odometer;
+
+  const overdue = (effRemDays != null && effRemDays < 0) || (effRemKm != null && effRemKm < 0);
+  const soon = !overdue && ((effRemDays != null && effRemDays <= 30) || (effRemKm != null && effRemKm <= 500));
+  const status = overdue ? 'overdue' : (soon ? 'soon' : 'ok');
+  const sortKey = overdue ? 0 : (soon ? 1 : 2);
+  const urgency = Math.min(
+    effRemDays != null ? effRemDays : 99999,
+    effRemKm != null ? effRemKm / 15 : 99999);
+  return { status, last, dueDate, dueKm, remKm, remDays, estDate, sortKey, urgency };
+}
+
+function statusChip(st) {
+  if (st.status === 'overdue') return '<span class="chip overdue">Εκπρόθεσμη</span>';
+  if (st.status === 'soon') return '<span class="chip soon">Πλησιάζει</span>';
+  if (st.status === 'ok') return '<span class="chip ok">ΟΚ</span>';
+  return '<span class="chip unknown">Χωρίς ιστορικό</span>';
+}
+
+function dueText(vehicle, task, st) {
+  if (!st.last) return 'Δεν έχει καταχωρηθεί ποτέ — τσέκαρέ την όταν γίνει.';
+  const parts = [];
+  parts.push('Τελευταία: ' + fmtDate(st.last.date) + (st.last.km != null ? ' · ' + fmtKm(st.last.km) : ''));
+  const dueParts = [];
+  if (st.dueDate) dueParts.push(fmtDate(st.dueDate));
+  if (st.dueKm != null) dueParts.push(fmtKm(st.dueKm));
+  if (dueParts.length) parts.push('Επόμενη: ' + dueParts.join(' ή '));
+  const rem = [];
+  if (st.remKm != null) rem.push(st.remKm >= 0 ? 'απομένουν ' + fmtKm(st.remKm) : 'πέρασες κατά ' + fmtKm(-st.remKm));
+  if (st.remDays != null) rem.push(st.remDays >= 0 ? st.remDays + ' ημέρες' : 'πριν ' + (-st.remDays) + ' ημέρες');
+  if (rem.length) parts.push(rem.join(' · '));
+  if (st.estDate && st.remKm != null && st.remKm >= 0) parts.push('εκτίμηση λήξης χλμ: ~' + fmtDate(st.estDate));
+  if (task.snoozeDate || task.snoozeKm != null) parts.push('⏸ αναβολή ενεργή');
+  return parts.join('<br>');
+}
+
+/* ---------- Modal ---------- */
+const backdrop = document.getElementById('modal-backdrop');
+const modalContent = document.getElementById('modal-content');
+function openModal(html) { modalContent.innerHTML = html; backdrop.classList.remove('hidden'); }
+function closeModal() { backdrop.classList.add('hidden'); modalContent.innerHTML = ''; }
+backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
+
+/* ---------- Κεντρική οθόνη ---------- */
+function render() {
+  const home = document.getElementById('view-home');
+  const veh = document.getElementById('view-vehicle');
+  if (currentVehicleId && vehicleById(currentVehicleId)) {
+    home.classList.add('hidden'); veh.classList.remove('hidden');
+    renderVehicleDetail(vehicleById(currentVehicleId));
+  } else {
+    currentVehicleId = null;
+    veh.classList.add('hidden'); home.classList.remove('hidden');
+    renderHome();
+  }
+  document.getElementById('nav-home').classList.toggle('active', !currentVehicleId);
+}
+
+function renderHome() {
+  const fr = document.getElementById('firstrun');
+  const sum = document.getElementById('summary');
+  fr.classList.toggle('hidden', state.vehicles.length > 0);
+  sum.innerHTML = '';
+  state.vehicles.forEach((v) => {
+    const card = document.createElement('div');
+    card.className = 'vehicle-card';
+    const rows = v.tasks.map((t) => ({ t, st: taskStatus(v, t) }))
+      .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
+    const overdueCount = rows.filter((r) => r.st.status === 'overdue').length;
+    const soonCount = rows.filter((r) => r.st.status === 'soon').length;
+    let html = '<div class="vehicle-head" data-open="' + v.id + '"><div>' +
+      '<h2>🚗 ' + esc(v.name) + '</h2>' +
+      '<div class="vehicle-sub">' + esc([v.model, v.year, v.plate].filter(Boolean).join(' · ')) + '</div>' +
+      '<div class="vehicle-sub">' +
+        (overdueCount ? '<b style="color:var(--red)">' + overdueCount + ' εκπρόθεσμες</b> ' : '') +
+        (soonCount ? '<b style="color:var(--amber)">' + soonCount + ' πλησιάζουν</b>' : '') +
+        (!overdueCount && !soonCount ? 'Όλα εντάξει ✓' : '') +
+      '</div></div>' +
+      '<div class="odo">' + fmtKm(v.odometer) + '</div></div>';
+    rows.forEach(({ t, st }) => {
+      html += '<div class="task-row">' +
+        '<button class="tick-btn" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>' +
+        '<div class="task-main"><div class="task-name">' + esc(t.name) + '</div>' +
+        '<div class="task-meta">' + dueText(v, t, st) + '</div></div>' +
+        statusChip(st) +
+        '<button class="mini-btn" data-parts="' + v.id + '|' + t.id + '" title="Εύρεση ανταλλακτικού">🔎</button>' +
+        '<button class="mini-btn" data-taskmenu="' + v.id + '|' + t.id + '" title="Επιλογές">⋯</button>' +
+        '</div>';
+    });
+    html += '<div class="btn-row">' +
+      '<button class="btn small" data-odo="' + v.id + '">🔢 Χιλιόμετρα</button>' +
+      '<button class="btn small" data-open="' + v.id + '">📋 Ιστορικό & λεπτομέρειες</button>' +
+      '<button class="btn small" data-addhist="' + v.id + '">➕ Καταχώρηση</button></div>';
+    card.innerHTML = html;
+    sum.appendChild(card);
+  });
+  bindHomeEvents(sum);
+}
+
+function bindHomeEvents(root) {
+  root.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => {
+    currentVehicleId = el.getAttribute('data-open'); render(); window.scrollTo(0, 0);
+  }));
+  root.querySelectorAll('[data-tick]').forEach((el) => el.addEventListener('click', () => {
+    const [vid, tid] = el.getAttribute('data-tick').split('|');
+    openDoneForm(vehicleById(vid), vehicleById(vid).tasks.find((t) => t.id === tid));
+  }));
+  root.querySelectorAll('[data-odo]').forEach((el) => el.addEventListener('click', () =>
+    openOdometerForm(vehicleById(el.getAttribute('data-odo')))));
+  root.querySelectorAll('[data-addhist]').forEach((el) => el.addEventListener('click', () =>
+    openHistoryForm(el.getAttribute('data-addhist'))));
+  root.querySelectorAll('[data-parts]').forEach((el) => el.addEventListener('click', () => {
+    const [vid, tid] = el.getAttribute('data-parts').split('|');
+    const veh = vehicleById(vid);
+    openPartSearch(veh, veh.tasks.find((t) => t.id === tid).name.toLowerCase());
+  }));
+  root.querySelectorAll('[data-taskmenu]').forEach((el) => el.addEventListener('click', () => {
+    const [vid, tid] = el.getAttribute('data-taskmenu').split('|');
+    openTaskMenu(vehicleById(vid), vehicleById(vid).tasks.find((t) => t.id === tid));
+  }));
+}
+
+/* ---------- Οθόνη οχήματος ---------- */
+function renderVehicleDetail(v) {
+  const el = document.getElementById('vehicle-detail');
+  const hist = state.history.filter((h) => h.vehicleId === v.id)
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const byYear = {};
+  hist.forEach((h) => { const y = (h.date || '').slice(0, 4) || '?'; byYear[y] = (byYear[y] || 0) + (h.cost || 0); });
+  const years = Object.keys(byYear).sort().reverse();
+
+  const vin = cleanVin(v.vin);
+  const vInfo = vinInfoText(vin);
+  const vProblems = validateVin(vin);
+  let html = '<div class="card"><h2>🚗 ' + esc(v.name) + '</h2>' +
+    '<div class="vehicle-sub">' + esc([v.model, v.year, v.engine, v.plate].filter(Boolean).join(' · ')) + '</div>' +
+    '<p>Τρέχοντα χιλιόμετρα: <b>' + fmtKm(v.odometer) + '</b>' +
+    (avgKmPerMonth(v) ? ' · μέσος όρος ~' + fmtKm(avgKmPerMonth(v)) + '/μήνα' : '') + '</p>' +
+    (vin
+      ? '<p>VIN: <b>' + esc(vin) + '</b> <button class="btn small" id="vd-copyvin">📋 Αντιγραφή</button>' +
+        (vInfo ? '<br><span class="task-meta">' + esc(vInfo) + '</span>' : '') +
+        (vProblems.length ? '<br><span style="color:var(--amber)">⚠️ ' + esc(vProblems.join(' ')) + '</span>' : '') + '</p>'
+      : '<p class="task-meta">VIN: δεν έχει καταχωρηθεί — πρόσθεσέ το από την επεξεργασία οχήματος για αναζήτηση ανταλλακτικών.</p>') +
+    '<div class="btn-row">' +
+    '<button class="btn small primary" id="vd-odo">🔢 Ενημέρωση χλμ</button>' +
+    '<button class="btn small" id="vd-addhist">➕ Νέα καταχώρηση</button>' +
+    '<button class="btn small" id="vd-parts">🔎 Εύρεση ανταλλακτικού</button>' +
+    '<button class="btn small" id="vd-edit">✏️ Επεξεργασία οχήματος</button>' +
+    '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
+    '</div></div>';
+
+  html += '<div class="card"><h3>💶 Κόστος ανά έτος</h3>';
+  if (!years.length) html += '<p class="empty">Δεν υπάρχουν καταχωρήσεις ακόμη.</p>';
+  years.forEach((y) => {
+    html += '<div class="total-line"><span>' + esc(y) + '</span><b>' + fmtMoney(byYear[y]) + '</b></div>';
+  });
+  html += '</div>';
+
+  html += '<div class="card"><h3>📋 Ιστορικό παρεμβάσεων</h3>';
+  if (!hist.length) html += '<p class="empty">Καμία καταχώρηση ακόμη. Πρόσθεσε την πρώτη ή εισήγαγε από Joplin.</p>';
+  hist.forEach((h) => {
+    html += '<div class="history-item"><div class="history-head">' +
+      '<span class="history-title">' + esc(h.taskName || 'Εργασία') + '</span>' +
+      '<span>' + (h.cost != null ? '<b>' + fmtMoney(h.cost) + '</b>' : '') +
+      ' <button class="mini-btn" data-histmenu="' + h.id + '">⋯</button></span></div>' +
+      '<div class="history-meta">' + fmtDate(h.date) + (h.km != null ? ' · ' + fmtKm(h.km) : '') +
+      (h.parts ? '<br>🔩 ' + esc(h.parts) : '') +
+      (h.notes ? '<br>📝 ' + esc(h.notes) : '') + '</div>' +
+      (h.photoIds && h.photoIds.length ? '<div class="thumbs" data-thumbs="' + h.id + '"></div>' : '') +
+      '</div>';
+  });
+  html += '</div>';
+  el.innerHTML = html;
+
+  document.getElementById('vd-odo').addEventListener('click', () => openOdometerForm(v));
+  document.getElementById('vd-parts').addEventListener('click', () => openPartSearch(v, ''));
+  const cvBtn = document.getElementById('vd-copyvin');
+  if (cvBtn) cvBtn.addEventListener('click', () => copyText(vin, cvBtn));
+  document.getElementById('vd-addhist').addEventListener('click', () => openHistoryForm(v.id));
+  document.getElementById('vd-edit').addEventListener('click', () => openVehicleForm(v));
+  document.getElementById('vd-tasks').addEventListener('click', () => openTasksEditor(v));
+  el.querySelectorAll('[data-histmenu]').forEach((b) => b.addEventListener('click', () =>
+    openHistoryMenu(state.history.find((h) => h.id === b.getAttribute('data-histmenu')))));
+  hist.forEach((h) => { if (h.photoIds && h.photoIds.length) loadThumbs(h); });
+}
+
+async function loadThumbs(h) {
+  const box = document.querySelector('[data-thumbs="' + h.id + '"]');
+  if (!box) return;
+  for (const pid of h.photoIds) {
+    const blob = await photoGet(pid);
+    if (!blob) continue;
+    const url = URL.createObjectURL(blob);
+    const img = document.createElement('img');
+    img.src = url; img.alt = 'φωτογραφία';
+    img.addEventListener('click', () => openModal(
+      '<h2>' + esc(h.taskName || 'Φωτογραφία') + '</h2><img class="big-photo" src="' + url + '">' +
+      '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>'));
+    box.appendChild(img);
+  }
+}
+
+/* ---------- Φόρμες ---------- */
+function openVehicleForm(existing) {
+  const v = existing || { name: '', model: '', year: '', engine: '', plate: '', odometer: '' };
+  openModal('<h2>' + (existing ? 'Επεξεργασία οχήματος' : 'Νέο όχημα') + '</h2>' +
+    '<label class="field">Όνομα (π.χ. «Το οικογενειακό»)<input id="vf-name" value="' + esc(v.name) + '"></label>' +
+    '<div class="field-row"><label class="field">Μοντέλο<input id="vf-model" value="' + esc(v.model) + '"></label>' +
+    '<label class="field">Έτος<input id="vf-year" inputmode="numeric" value="' + esc(v.year) + '"></label></div>' +
+    '<div class="field-row"><label class="field">Κινητήρας<input id="vf-engine" value="' + esc(v.engine) + '"></label>' +
+    '<label class="field">Πινακίδα<input id="vf-plate" value="' + esc(v.plate) + '"></label></div>' +
+    '<label class="field">Τρέχοντα χιλιόμετρα<input id="vf-odo" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label>' +
+    '<label class="field">VIN (αριθμός πλαισίου, 17 χαρακτήρες)<input id="vf-vin" maxlength="20" style="text-transform:uppercase" value="' + esc(v.vin || '') + '" placeholder="π.χ. JTDBR32E852012345"></label>' +
+    '<div id="vf-vin-info" class="task-meta" style="margin:-6px 0 12px"></div>' +
+    '<div class="btn-row"><button class="btn primary" id="vf-save">Αποθήκευση</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button>' +
+    (existing ? '<button class="btn danger" id="vf-delete">Διαγραφή οχήματος</button>' : '') + '</div>');
+  const vinInput = document.getElementById('vf-vin');
+  function vinPreview() {
+    const val = vinInput.value;
+    const problems = validateVin(val);
+    const info = vinInfoText(val);
+    document.getElementById('vf-vin-info').innerHTML =
+      (problems.length ? '<span style="color:var(--amber)">⚠️ ' + esc(problems.join(' ')) + '</span><br>' : '') +
+      (info ? esc(info) : '');
+  }
+  vinInput.addEventListener('input', vinPreview);
+  vinPreview();
+  document.getElementById('vf-save').addEventListener('click', () => {
+    const name = document.getElementById('vf-name').value.trim() || document.getElementById('vf-model').value.trim() || 'Όχημα';
+    const odo = parseNum(document.getElementById('vf-odo').value);
+    const vin = cleanVin(vinInput.value);
+    if (existing) {
+      Object.assign(existing, {
+        name, model: document.getElementById('vf-model').value.trim(),
+        year: document.getElementById('vf-year').value.trim(),
+        engine: document.getElementById('vf-engine').value.trim(),
+        plate: document.getElementById('vf-plate').value.trim(),
+        vin
+      });
+      if (odo != null && odo !== existing.odometer) {
+        existing.odometer = odo;
+        existing.odometerLog = existing.odometerLog || [];
+        existing.odometerLog.push({ date: todayISO(), km: odo });
+      }
+    } else {
+      state.vehicles.push({
+        id: uid(), name,
+        model: document.getElementById('vf-model').value.trim(),
+        year: document.getElementById('vf-year').value.trim(),
+        engine: document.getElementById('vf-engine').value.trim(),
+        plate: document.getElementById('vf-plate').value.trim(),
+        vin,
+        odometer: odo,
+        odometerLog: odo != null ? [{ date: todayISO(), km: odo }] : [],
+        tasks: DEFAULT_TASKS.map((t) => ({ id: uid(), name: t.name, km: t.km, months: t.months, snoozeDate: null, snoozeKm: null }))
+      });
+    }
+    saveState(); closeModal(); render();
+  });
+  const del = document.getElementById('vf-delete');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm('Διαγραφή του οχήματος «' + existing.name + '» και όλου του ιστορικού του;')) return;
+    for (const h of state.history.filter((x) => x.vehicleId === existing.id))
+      for (const pid of (h.photoIds || [])) await photoDelete(pid);
+    state.history = state.history.filter((x) => x.vehicleId !== existing.id);
+    state.vehicles = state.vehicles.filter((x) => x.id !== existing.id);
+    currentVehicleId = null; saveState(); closeModal(); render();
+  });
+}
+
+function openOdometerForm(v) {
+  openModal('<h2>Χιλιόμετρα — ' + esc(v.name) + '</h2>' +
+    '<label class="field">Τρέχοντα χιλιόμετρα<input id="of-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label>' +
+    '<label class="field">Ημερομηνία<input id="of-date" type="date" value="' + todayISO() + '"></label>' +
+    '<div class="btn-row"><button class="btn primary" id="of-save">Αποθήκευση</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('of-save').addEventListener('click', () => {
+    const km = parseNum(document.getElementById('of-km').value);
+    const date = document.getElementById('of-date').value || todayISO();
+    if (km == null) { alert('Δώσε χιλιόμετρα.'); return; }
+    v.odometer = km;
+    v.odometerLog = v.odometerLog || [];
+    v.odometerLog.push({ date, km });
+    saveState(); closeModal(); render();
+  });
+}
+
+function taskOptions(v, selectedId) {
+  let html = '<option value="">— Άλλη εργασία —</option>';
+  v.tasks.forEach((t) => {
+    html += '<option value="' + t.id + '"' + (t.id === selectedId ? ' selected' : '') + '>' + esc(t.name) + '</option>';
+  });
+  return html;
+}
+
+function openHistoryForm(vehicleId, presetTaskId) {
+  const v = vehicleById(vehicleId) || state.vehicles[0];
+  if (!v) { alert('Πρόσθεσε πρώτα ένα όχημα.'); return; }
+  openModal('<h2>Νέα καταχώρηση service</h2>' +
+    '<label class="field">Όχημα<select id="hf-vehicle">' +
+      state.vehicles.map((x) => '<option value="' + x.id + '"' + (x.id === v.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') +
+    '</select></label>' +
+    '<label class="field">Εργασία<select id="hf-task">' + taskOptions(v, presetTaskId) + '</select></label>' +
+    '<label class="field" id="hf-custom-wrap" style="display:none">Όνομα εργασίας<input id="hf-custom"></label>' +
+    '<div class="field-row"><label class="field">Ημερομηνία<input id="hf-date" type="date" value="' + todayISO() + '"></label>' +
+    '<label class="field">Χιλιόμετρα<input id="hf-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label></div>' +
+    '<div class="field-row"><label class="field">Κόστος (€)<input id="hf-cost" type="number" step="0.01" inputmode="decimal"></label>' +
+    '<label class="field">Ανταλλακτικά / υλικά<input id="hf-parts" placeholder="π.χ. λάδι 5W-30, φίλτρο Bosch"></label></div>' +
+    '<label class="field">Σημειώσεις<textarea id="hf-notes" rows="3"></textarea></label>' +
+    '<label class="field">Φωτογραφίες / screenshots<input id="hf-photos" type="file" accept="image/*" multiple></label>' +
+    '<div class="btn-row"><button class="btn primary" id="hf-save">Αποθήκευση</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+
+  const vehSel = document.getElementById('hf-vehicle');
+  const taskSel = document.getElementById('hf-task');
+  function syncCustom() {
+    document.getElementById('hf-custom-wrap').style.display = taskSel.value ? 'none' : 'block';
+  }
+  vehSel.addEventListener('change', () => {
+    const nv = vehicleById(vehSel.value);
+    taskSel.innerHTML = taskOptions(nv);
+    document.getElementById('hf-km').value = nv.odometer ?? '';
+    syncCustom();
+  });
+  taskSel.addEventListener('change', syncCustom);
+  syncCustom();
+
+  document.getElementById('hf-save').addEventListener('click', async () => {
+    const veh = vehicleById(vehSel.value);
+    const task = veh.tasks.find((t) => t.id === taskSel.value) || null;
+    const taskName = task ? task.name : (document.getElementById('hf-custom').value.trim() || 'Εργασία');
+    const km = parseNum(document.getElementById('hf-km').value);
+    const date = document.getElementById('hf-date').value || todayISO();
+    const entry = {
+      id: uid(), vehicleId: veh.id, taskId: task ? task.id : null, taskName,
+      date, km, cost: parseNum(document.getElementById('hf-cost').value),
+      parts: document.getElementById('hf-parts').value.trim(),
+      notes: document.getElementById('hf-notes').value.trim(), photoIds: []
+    };
+    const files = document.getElementById('hf-photos').files;
+    for (const f of files) { const pid = uid(); await photoPut(pid, f); entry.photoIds.push(pid); }
+    state.history.push(entry);
+    if (km != null && (veh.odometer == null || km > veh.odometer)) {
+      veh.odometer = km;
+      veh.odometerLog = veh.odometerLog || [];
+      veh.odometerLog.push({ date, km });
+    }
+    if (task) { task.snoozeDate = null; task.snoozeKm = null; }
+    saveState(); closeModal(); render();
+  });
+}
+
+function openDoneForm(v, task) {
+  openModal('<h2>✓ Έγινε: ' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
+    '<div class="field-row"><label class="field">Ημερομηνία<input id="df-date" type="date" value="' + todayISO() + '"></label>' +
+    '<label class="field">Χιλιόμετρα<input id="df-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label></div>' +
+    '<div class="field-row"><label class="field">Κόστος (€)<input id="df-cost" type="number" step="0.01" inputmode="decimal"></label>' +
+    '<label class="field">Ανταλλακτικά / υλικά<input id="df-parts"></label></div>' +
+    '<label class="field">Σημειώσεις<textarea id="df-notes" rows="2"></textarea></label>' +
+    '<label class="field">Φωτογραφίες<input id="df-photos" type="file" accept="image/*" multiple></label>' +
+    '<div class="btn-row"><button class="btn primary" id="df-save">Καταχώρηση</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('df-save').addEventListener('click', async () => {
+    const km = parseNum(document.getElementById('df-km').value);
+    const date = document.getElementById('df-date').value || todayISO();
+    const entry = {
+      id: uid(), vehicleId: v.id, taskId: task.id, taskName: task.name, date, km,
+      cost: parseNum(document.getElementById('df-cost').value),
+      parts: document.getElementById('df-parts').value.trim(),
+      notes: document.getElementById('df-notes').value.trim(), photoIds: []
+    };
+    for (const f of document.getElementById('df-photos').files) {
+      const pid = uid(); await photoPut(pid, f); entry.photoIds.push(pid);
+    }
+    state.history.push(entry);
+    task.snoozeDate = null; task.snoozeKm = null;
+    if (km != null && (v.odometer == null || km > v.odometer)) {
+      v.odometer = km; v.odometerLog = v.odometerLog || [];
+      v.odometerLog.push({ date, km });
+    }
+    saveState(); closeModal(); render();
+  });
+}
+
+function openTaskMenu(v, task) {
+  const st = taskStatus(v, task);
+  openModal('<h2>' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
+    '<p class="task-meta">' + dueText(v, task, st) + '</p>' +
+    '<div class="btn-row">' +
+    '<button class="btn primary" id="tm-done">✓ Έγινε τώρα</button>' +
+    '<button class="btn" id="tm-parts">🔎 Εύρεση ανταλλακτικού</button>' +
+    '<button class="btn" id="tm-snooze30">⏸ Αναβολή +30 ημέρες</button>' +
+    '<button class="btn" id="tm-snooze500">⏸ Αναβολή +500 χλμ</button>' +
+    ((task.snoozeDate || task.snoozeKm != null) ? '<button class="btn" id="tm-unsnooze">Άρση αναβολής</button>' : '') +
+    '<button class="btn" id="tm-edit">✏️ Επεξεργασία διαστήματος</button>' +
+    '<button class="btn danger" id="tm-delete">Διαγραφή εργασίας</button>' +
+    '<button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
+  document.getElementById('tm-done').addEventListener('click', () => openDoneForm(v, task));
+  document.getElementById('tm-parts').addEventListener('click', () => openPartSearch(v, task.name.toLowerCase()));
+  document.getElementById('tm-snooze30').addEventListener('click', () => {
+    const base = st.dueDate && st.dueDate > todayISO() ? st.dueDate : todayISO();
+    const d = new Date(new Date(base + 'T00:00:00').getTime() + 30 * DAY);
+    task.snoozeDate = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    saveState(); closeModal(); render();
+  });
+  document.getElementById('tm-snooze500').addEventListener('click', () => {
+    const baseKm = st.dueKm != null && v.odometer != null && st.dueKm > v.odometer ? st.dueKm : (v.odometer || 0);
+    task.snoozeKm = baseKm + 500;
+    saveState(); closeModal(); render();
+  });
+  const un = document.getElementById('tm-unsnooze');
+  if (un) un.addEventListener('click', () => { task.snoozeDate = null; task.snoozeKm = null; saveState(); closeModal(); render(); });
+  document.getElementById('tm-edit').addEventListener('click', () => openTaskEdit(v, task));
+  document.getElementById('tm-delete').addEventListener('click', () => {
+    if (!confirm('Διαγραφή της εργασίας «' + task.name + '» από το πρόγραμμα; Το ιστορικό μένει.')) return;
+    v.tasks = v.tasks.filter((t) => t.id !== task.id);
+    saveState(); closeModal(); render();
+  });
+}
+
+function openTaskEdit(v, task) {
+  const isNew = !task;
+  task = task || { name: '', km: null, months: null };
+  openModal('<h2>' + (isNew ? 'Νέα εργασία service' : 'Επεξεργασία εργασίας') + '</h2>' +
+    '<label class="field">Όνομα<input id="te-name" value="' + esc(task.name) + '"></label>' +
+    '<div class="field-row"><label class="field">Κάθε (χλμ)<input id="te-km" type="number" inputmode="numeric" value="' + (task.km ?? '') + '" placeholder="κενό = χωρίς όριο χλμ"></label>' +
+    '<label class="field">Κάθε (μήνες)<input id="te-months" type="number" inputmode="numeric" value="' + (task.months ?? '') + '" placeholder="κενό = χωρίς όριο χρόνου"></label></div>' +
+    '<p class="task-meta">Η εργασία λήγει όποιο όριο έρθει πρώτο. Παράδειγμα: λάδια 7500 χλμ / 12 μήνες.</p>' +
+    '<div class="btn-row"><button class="btn primary" id="te-save">Αποθήκευση</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('te-save').addEventListener('click', () => {
+    const name = document.getElementById('te-name').value.trim();
+    if (!name) { alert('Δώσε όνομα εργασίας.'); return; }
+    const km = parseNum(document.getElementById('te-km').value);
+    const months = parseNum(document.getElementById('te-months').value);
+    if (isNew) v.tasks.push({ id: uid(), name, km, months, snoozeDate: null, snoozeKm: null });
+    else { task.name = name; task.km = km; task.months = months; }
+    saveState(); closeModal(); render();
+  });
+}
+
+function openTasksEditor(v) {
+  let html = '<h2>🛠 Πρόγραμμα service — ' + esc(v.name) + '</h2>' +
+    '<table><tr><th>Εργασία</th><th>Χλμ</th><th>Μήνες</th><th></th></tr>';
+  v.tasks.forEach((t) => {
+    html += '<tr><td>' + esc(t.name) + '</td><td>' + (t.km != null ? fmtKm(t.km) : '—') + '</td><td>' +
+      (t.months != null ? t.months : '—') + '</td>' +
+      '<td><button class="btn small" data-te="' + t.id + '">✏️</button></td></tr>';
+  });
+  html += '</table><div class="btn-row"><button class="btn primary" id="ts-add">＋ Νέα εργασία</button>' +
+    '<button class="btn" onclick="closeModal()">Κλείσιμο</button></div>';
+  openModal(html);
+  document.querySelectorAll('[data-te]').forEach((b) => b.addEventListener('click', () =>
+    openTaskEdit(v, v.tasks.find((t) => t.id === b.getAttribute('data-te')))));
+  document.getElementById('ts-add').addEventListener('click', () => openTaskEdit(v, null));
+}
+
+function openHistoryMenu(h) {
+  if (!h) return;
+  openModal('<h2>' + esc(h.taskName || 'Καταχώρηση') + '</h2>' +
+    '<p class="task-meta">' + fmtDate(h.date) + (h.km != null ? ' · ' + fmtKm(h.km) : '') +
+    (h.cost != null ? ' · ' + fmtMoney(h.cost) : '') + '</p>' +
+    '<div class="btn-row"><button class="btn" id="hm-edit">✏️ Επεξεργασία</button>' +
+    '<button class="btn danger" id="hm-delete">Διαγραφή</button>' +
+    '<button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
+  document.getElementById('hm-delete').addEventListener('click', async () => {
+    if (!confirm('Διαγραφή αυτής της καταχώρησης;')) return;
+    for (const pid of (h.photoIds || [])) await photoDelete(pid);
+    state.history = state.history.filter((x) => x.id !== h.id);
+    saveState(); closeModal(); render();
+  });
+  document.getElementById('hm-edit').addEventListener('click', () => {
+    openModal('<h2>Επεξεργασία καταχώρησης</h2>' +
+      '<label class="field">Εργασία<input id="he-name" value="' + esc(h.taskName) + '"></label>' +
+      '<div class="field-row"><label class="field">Ημερομηνία<input id="he-date" type="date" value="' + (h.date || '') + '"></label>' +
+      '<label class="field">Χιλιόμετρα<input id="he-km" type="number" inputmode="numeric" value="' + (h.km ?? '') + '"></label></div>' +
+      '<div class="field-row"><label class="field">Κόστος (€)<input id="he-cost" type="number" step="0.01" inputmode="decimal" value="' + (h.cost ?? '') + '"></label>' +
+      '<label class="field">Ανταλλακτικά<input id="he-parts" value="' + esc(h.parts) + '"></label></div>' +
+      '<label class="field">Σημειώσεις<textarea id="he-notes" rows="3">' + esc(h.notes) + '</textarea></label>' +
+      '<label class="field">Πρόσθεσε φωτογραφίες<input id="he-photos" type="file" accept="image/*" multiple></label>' +
+      '<div class="btn-row"><button class="btn primary" id="he-save">Αποθήκευση</button>' +
+      '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+    document.getElementById('he-save').addEventListener('click', async () => {
+      h.taskName = document.getElementById('he-name').value.trim() || h.taskName;
+      h.date = document.getElementById('he-date').value || h.date;
+      h.km = parseNum(document.getElementById('he-km').value);
+      h.cost = parseNum(document.getElementById('he-cost').value);
+      h.parts = document.getElementById('he-parts').value.trim();
+      h.notes = document.getElementById('he-notes').value.trim();
+      h.photoIds = h.photoIds || [];
+      for (const f of document.getElementById('he-photos').files) {
+        const pid = uid(); await photoPut(pid, f); h.photoIds.push(pid);
+      }
+      saveState(); closeModal(); render();
+    });
+  });
+}
+
+/* ---------- Εισαγωγή Joplin ---------- */
+function parseDateFromText(text) {
+  let m = text.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  m = text.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/);
+  if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+  m = text.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2})\b/);
+  if (m) return '20' + m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+  return null;
+}
+function parseKmFromText(text) {
+  const m = text.match(/(\d[\d.\s]{2,})\s*(χλμ|km|χιλιόμετρα|χιλιομετρα)/i);
+  if (!m) return null;
+  const n = parseInt(m[1].replace(/[.\s]/g, ''), 10);
+  return isNaN(n) ? null : n;
+}
+function parseCostFromText(text) {
+  const m = text.match(/(\d+(?:[.,]\d{1,2})?)\s*(€|ευρώ|ευρω|eur)/i) || text.match(/(€|ευρώ)\s*(\d+(?:[.,]\d{1,2})?)/i);
+  if (!m) return null;
+  const raw = m[1].match(/\d/) ? m[1] : m[2];
+  return parseNum(raw);
+}
+function matchTasks(text) {
+  const low = text.toLowerCase();
+  const found = [];
+  TASK_KEYWORDS.forEach(([name, kws]) => {
+    if (kws.some((k) => low.includes(k))) found.push(name);
+  });
+  return found;
+}
+
+async function handleJoplinFiles(fileList) {
+  const files = Array.from(fileList);
+  if (!files.length) return;
+  const parsed = [];
+  for (const f of files) {
+    const text = await f.text();
+    const titleLine = (text.match(/^#\s+(.+)$/m) || [])[1] || f.name.replace(/\.(md|txt|markdown)$/i, '');
+    const date = parseDateFromText(text) || parseDateFromText(f.name) || todayISO();
+    const km = parseKmFromText(text);
+    const cost = parseCostFromText(text);
+    const tasks = matchTasks(text);
+    const excerpt = text.replace(/^#.*$/m, '').trim().slice(0, 400);
+    if (!tasks.length) {
+      parsed.push({ src: f.name, title: titleLine, date, km, cost, taskName: '', notes: excerpt });
+    } else {
+      tasks.forEach((tn) => parsed.push({ src: f.name, title: titleLine, date, km, cost, taskName: tn, notes: excerpt }));
+    }
+  }
+  openImportConfirm(parsed);
+}
+
+function openImportConfirm(parsed) {
+  if (!state.vehicles.length) {
+    alert('Πρόσθεσε πρώτα ένα όχημα, για να ξέρω πού ανήκουν οι καταχωρήσεις.');
+    return;
+  }
+  let html = '<h2>📥 Εισαγωγή από Joplin — επιβεβαίωση</h2>' +
+    '<div class="notice">Βρέθηκαν ' + parsed.length + ' πιθανές καταχωρήσεις. Έλεγξε και διόρθωσε ό,τι χρειάζεται· τίποτα δεν αποθηκεύεται χωρίς την επιβεβαίωσή σου. Ξετίκαρε όσες δεν θέλεις.</div>';
+  parsed.forEach((p, i) => {
+    html += '<div class="import-row" data-row="' + i + '">' +
+      '<div class="src">📄 ' + esc(p.src) + ' — ' + esc(p.title) + '</div>' +
+      '<label style="font-weight:600"><input type="checkbox" class="imp-use" checked> Εισαγωγή</label>' +
+      '<div class="field-row"><label class="field">Όχημα<select class="imp-vehicle">' +
+        state.vehicles.map((v) => '<option value="' + v.id + '">' + esc(v.name) + '</option>').join('') +
+      '</select></label>' +
+      '<label class="field">Εργασία<input class="imp-task" list="tasknames" value="' + esc(p.taskName) + '" placeholder="π.χ. Λάδια κινητήρα"></label></div>' +
+      '<div class="field-row"><label class="field">Ημερομηνία<input class="imp-date" type="date" value="' + p.date + '"></label>' +
+      '<label class="field">Χιλιόμετρα<input class="imp-km" type="number" inputmode="numeric" value="' + (p.km ?? '') + '"></label>' +
+      '<label class="field">Κόστος (€)<input class="imp-cost" type="number" step="0.01" inputmode="decimal" value="' + (p.cost ?? '') + '"></label></div>' +
+      '<label class="field">Σημειώσεις<textarea class="imp-notes" rows="2">' + esc(p.notes) + '</textarea></label>' +
+      '</div>';
+  });
+  const allNames = [...new Set(state.vehicles.flatMap((v) => v.tasks.map((t) => t.name)))];
+  html += '<datalist id="tasknames">' + allNames.map((n) => '<option value="' + esc(n) + '">').join('') + '</datalist>' +
+    '<div class="btn-row"><button class="btn primary" id="imp-save">Αποθήκευση επιλεγμένων</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>';
+  openModal(html);
+  document.getElementById('imp-save').addEventListener('click', () => {
+    let count = 0;
+    document.querySelectorAll('.import-row').forEach((row) => {
+      if (!row.querySelector('.imp-use').checked) return;
+      const vid = row.querySelector('.imp-vehicle').value;
+      const v = vehicleById(vid);
+      const taskName = row.querySelector('.imp-task').value.trim() || 'Εργασία';
+      const task = v.tasks.find((t) => t.name === taskName) || null;
+      const km = parseNum(row.querySelector('.imp-km').value);
+      const date = row.querySelector('.imp-date').value || todayISO();
+      state.history.push({
+        id: uid(), vehicleId: vid, taskId: task ? task.id : null, taskName,
+        date, km, cost: parseNum(row.querySelector('.imp-cost').value),
+        parts: '', notes: row.querySelector('.imp-notes').value.trim(), photoIds: []
+      });
+      if (km != null && (v.odometer == null || km > v.odometer)) {
+        v.odometer = km; v.odometerLog = v.odometerLog || [];
+        v.odometerLog.push({ date, km });
+      }
+      count++;
+    });
+    saveState(); closeModal(); render();
+    alert('Εισήχθησαν ' + count + ' καταχωρήσεις.');
+  });
+}
+
+/* ---------- Backup ---------- */
+async function exportBackup() {
+  const photos = {};
+  for (const h of state.history) {
+    for (const pid of (h.photoIds || [])) {
+      const blob = await photoGet(pid);
+      if (blob) photos[pid] = await blobToDataURL(blob);
+    }
+  }
+  const payload = { app: 'car-service', version: 1, exportedAt: new Date().toISOString(), state, photos };
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'car-service-backup-' + todayISO() + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function importBackup(file) {
+  try {
+    const payload = JSON.parse(await file.text());
+    if (!payload.state || !payload.state.vehicles) throw new Error('bad format');
+    if (!confirm('Η επαναφορά θα αντικαταστήσει όλα τα τρέχοντα δεδομένα. Συνέχεια;')) return;
+    state = payload.state;
+    saveState();
+    if (payload.photos) {
+      for (const pid of Object.keys(payload.photos)) await photoPut(pid, dataURLToBlob(payload.photos[pid]));
+    }
+    currentVehicleId = null; render();
+    alert('Η επαναφορά ολοκληρώθηκε.');
+  } catch (e) { alert('Το αρχείο δεν είναι έγκυρο αντίγραφο ασφαλείας.'); }
+}
+
+function openSettings() {
+  openModal('<h2>⚙️ Ρυθμίσεις & δεδομένα</h2>' +
+    '<p>Όλα τα δεδομένα μένουν <b>τοπικά</b> στη συσκευή σου (localStorage + IndexedDB). Κανένας λογαριασμός, κανένα cloud.</p>' +
+    '<div class="btn-row">' +
+    '<button class="btn primary" id="set-export">⬇️ Εξαγωγή αντιγράφου (JSON)</button>' +
+    '<button class="btn" id="set-import">⬆️ Επαναφορά από αντίγραφο</button>' +
+    '<button class="btn" id="set-joplin">📥 Εισαγωγή από Joplin (.md)</button>' +
+    '<button class="btn" id="set-demo">🧪 Δοκιμαστικά δεδομένα</button>' +
+    '</div>' +
+    '<h3>Εισαγωγή Joplin</h3><p class="task-meta">Στο Joplin: File → Export → Markdown (ή εξαγωγή notebook). Μετά εδώ πάτα «Εισαγωγή από Joplin» και διάλεξε τα αρχεία .md. Η εφαρμογή αναγνωρίζει ημερομηνία, χιλιόμετρα και είδος εργασίας και σου δείχνει οθόνη επιβεβαίωσης.</p>' +
+    '<h3>Εγκατάσταση στο Android</h3><p class="task-meta">Άνοιξε τη σελίδα στο Chrome → μενού ⋮ → «Εγκατάσταση εφαρμογής» ή «Προσθήκη στην αρχική οθόνη». Μετά δουλεύει και offline.</p>' +
+    '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
+  document.getElementById('set-export').addEventListener('click', exportBackup);
+  document.getElementById('set-import').addEventListener('click', () => document.getElementById('backup-input').click());
+  document.getElementById('set-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
+  document.getElementById('set-demo').addEventListener('click', loadDemo);
+}
+
+/* ---------- Δοκιμαστικά δεδομένα ---------- */
+function loadDemo() {
+  if (state.vehicles.some((v) => v.demo)) { alert('Τα δοκιμαστικά δεδομένα υπάρχουν ήδη.'); return; }
+  const v = {
+    id: uid(), demo: true, name: '🧪 Δοκιμαστικό — Toyota Corolla', model: 'Corolla 1.6', year: '2018',
+    engine: '1.6 βενζίνη', plate: 'ΔΟΚ-1234', vin: 'JTDBR32E852012345', odometer: 142300,
+    odometerLog: [
+      { date: '2025-06-10', km: 131000 }, { date: '2025-12-10', km: 137500 }, { date: '2026-06-10', km: 142300 }
+    ],
+    tasks: DEFAULT_TASKS.map((t) => ({ id: uid(), name: t.name, km: t.km, months: t.months, snoozeDate: null, snoozeKm: null }))
+  };
+  const tid = (name) => (v.tasks.find((t) => t.name === name) || {}).id || null;
+  const H = (taskName, date, km, cost, parts, notes) => ({
+    id: uid(), vehicleId: v.id, taskId: tid(taskName), taskName, date, km, cost, parts, notes, photoIds: []
+  });
+  state.vehicles.push(v);
+  state.history.push(
+    H('Λάδια κινητήρα', '2026-06-10', 142300, 42.50, 'Λάδι 5W-30 4L', 'Δοκιμαστική καταχώρηση'),
+    H('Φίλτρο λαδιού', '2026-06-10', 142300, 8.90, 'Φίλτρο λαδιού', ''),
+    H('Φίλτρο αέρα', '2025-12-10', 137500, 14.00, '', ''),
+    H('Μπουζί', '2024-03-15', 108000, 36.00, '4× ιριδίου', ''),
+    H('Τακάκια φρένων', '2025-09-02', 133800, 55.00, 'Εμπρός τακάκια', 'Πίσω ακόμη καλά'),
+    H('Μπαταρία', '2023-11-20', 98000, 95.00, '60Ah', ''),
+    H('Υγρό φρένων', '2025-01-18', 124000, 18.00, 'DOT4', ''),
+    H('Ελαστικά', '2025-04-05', 128500, 320.00, '4× 205/55 R16', 'Ζυγοστάθμιση μαζί')
+  );
+  saveState(); closeModal(); render();
+  alert('Φορτώθηκε το δοκιμαστικό όχημα. Μπορείς να το διαγράψεις από την επεξεργασία οχήματος.');
+}
+
+/* ---------- VIN (αριθμός πλαισίου) ---------- */
+const WMI_TABLE = {
+  JTD: 'Toyota', JTE: 'Toyota', JTM: 'Toyota', SB1: 'Toyota', AHT: 'Toyota', NMT: 'Toyota',
+  '2T1': 'Toyota', '2T3': 'Toyota', '4T1': 'Toyota', '5TD': 'Toyota',
+  WVW: 'Volkswagen', WV1: 'Volkswagen', WV2: 'Volkswagen', WVG: 'Volkswagen', '3VW': 'Volkswagen', '9BW': 'Volkswagen',
+  TMB: 'Skoda', VSS: 'Seat',
+  WAU: 'Audi', WA1: 'Audi', TRU: 'Audi',
+  WBA: 'BMW', WBS: 'BMW', WBX: 'BMW', '4US': 'BMW', '5UX': 'BMW', '5YM': 'BMW',
+  WDB: 'Mercedes-Benz', WDC: 'Mercedes-Benz', WDD: 'Mercedes-Benz', W1K: 'Mercedes-Benz', W1N: 'Mercedes-Benz', '4JG': 'Mercedes-Benz',
+  W0L: 'Opel', W0V: 'Opel',
+  VF3: 'Peugeot', VF7: 'Citroën', VF1: 'Renault', VF6: 'Renault',
+  ZFA: 'Fiat',
+  KMH: 'Hyundai', KM8: 'Hyundai', NLH: 'Hyundai', TMA: 'Hyundai', '5NP': 'Hyundai', MAL: 'Hyundai',
+  KNA: 'Kia', KND: 'Kia', U5Y: 'Kia', '5XY': 'Kia',
+  JN1: 'Nissan', JN8: 'Nissan', SJN: 'Nissan', VSK: 'Nissan', '1N4': 'Nissan', '5N1': 'Nissan', MNT: 'Nissan',
+  WF0: 'Ford', WF1: 'Ford', '1FA': 'Ford', '1FT': 'Ford', '1FM': 'Ford', '3FA': 'Ford', VS6: 'Ford',
+  JS1: 'Suzuki', JS2: 'Suzuki', JS3: 'Suzuki', TSM: 'Suzuki', MA3: 'Suzuki', MMS: 'Suzuki',
+  JA3: 'Mitsubishi', JA4: 'Mitsubishi', JMB: 'Mitsubishi', MMC: 'Mitsubishi',
+  JHM: 'Honda', JH2: 'Honda', SHS: 'Honda', '1HG': 'Honda', '2HG': 'Honda', '5FN': 'Honda', NLA: 'Honda',
+  JM1: 'Mazda', JMZ: 'Mazda', JM7: 'Mazda',
+  YV1: 'Volvo', YV4: 'Volvo', LVY: 'Volvo',
+  '1J4': 'Jeep', '1J8': 'Jeep', '3C4': 'Jeep', ZAC: 'Jeep',
+  UU1: 'Dacia', ZAR: 'Alfa Romeo', ZLA: 'Lancia', WMW: 'Mini', SAL: 'Land Rover',
+  '1G1': 'Chevrolet', '3G1': 'Chevrolet', '9BG': 'Chevrolet', KLA: 'Daewoo/Chevrolet', KL1: 'Daewoo/Chevrolet'
+};
+const VIN_COUNTRY = {
+  '1': 'ΗΠΑ', '4': 'ΗΠΑ', '5': 'ΗΠΑ', '2': 'Καναδάς', '3': 'Μεξικό', '6': 'Αυστραλία',
+  '7': 'Νέα Ζηλανδία', '8': 'Αργεντινή', '9': 'Βραζιλία', J: 'Ιαπωνία', K: 'Ν. Κορέα',
+  L: 'Κίνα', M: 'Ινδία/Ταϊλάνδη', N: 'Τουρκία', S: 'Ην. Βασίλειο', T: 'Τσεχία/Ουγγαρία',
+  U: 'Ρουμανία', V: 'Γαλλία/Ισπανία', W: 'Γερμανία', X: 'Ρωσία', Y: 'Σουηδία/Φινλανδία', Z: 'Ιταλία'
+};
+const VIN_YEAR = {
+  A: 2010, B: 2011, C: 2012, D: 2013, E: 2014, F: 2015, G: 2016, H: 2017, J: 2018, K: 2019,
+  L: 2020, M: 2021, N: 2022, P: 2023, R: 2024, S: 2025, T: 2026, V: 2027, W: 2028, X: 2029, Y: 2030,
+  '1': 2031, '2': 2032, '3': 2033, '4': 2034, '5': 2035, '6': 2036, '7': 2037, '8': 2038, '9': 2039
+};
+function cleanVin(v) { return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+function validateVin(vin) {
+  const v = cleanVin(vin);
+  const problems = [];
+  if (!v) return problems;
+  if (v.length !== 17) problems.push('Το VIN έχει ' + v.length + ' χαρακτήρες αντί για 17.');
+  if (/[IOQ]/.test(v)) problems.push('Το VIN δεν περιέχει ποτέ τα γράμματα I, O, Q.');
+  return problems;
+}
+function decodeVin(vin) {
+  const v = cleanVin(vin);
+  if (v.length !== 17) return null;
+  const wmi = v.slice(0, 3);
+  const make = WMI_TABLE[wmi] || null;
+  const country = VIN_COUNTRY[v[0]] || null;
+  let year = VIN_YEAR[v[9]] || null;
+  if (year && /[0-9]/.test(v[6])) year -= 30; /* 7ος χαρακτήρας αριθμός → παλαιότερος κύκλος 1980–2009 */
+  return { make, country, year, wmi };
+}
+function vinInfoText(vin) {
+  const d = decodeVin(vin);
+  if (!d) return '';
+  const parts = [];
+  if (d.make) parts.push('🏭 ' + d.make);
+  if (d.country) parts.push('🌍 ' + d.country);
+  if (d.year) parts.push('📅 Έτος μοντέλου ~' + d.year);
+  return parts.join(' · ');
+}
+function copyText(text, btn) {
+  const done = () => { if (btn) { const old = btn.textContent; btn.textContent = '✓ Αντιγράφηκε'; setTimeout(() => { btn.textContent = old; }, 1600); } };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+  document.body.removeChild(ta); done();
+}
+
+/* ---------- Εύρεση ανταλλακτικού ---------- */
+function partSearchLinks(v, part) {
+  const vin = cleanVin(v.vin);
+  const make = (decodeVin(vin) || {}).make || '';
+  const carDesc = [make, v.model, v.year].filter(Boolean).join(' ');
+  const q = (s) => encodeURIComponent(s);
+  const links = [];
+  if (vin) links.push({ label: '🔎 Google: VIN + ανταλλακτικό', url: 'https://www.google.com/search?q=' + q(vin + ' ' + part) });
+  links.push({ label: '🔎 Google: μοντέλο + ανταλλακτικό', url: 'https://www.google.com/search?q=' + q(carDesc + ' ' + part + ' ανταλλακτικό') });
+  links.push({ label: '🚗 car.gr ανταλλακτικά', url: 'https://www.car.gr/parts/?q=' + q(part + ' ' + carDesc) });
+  links.push({ label: '🚗 Google site:car.gr', url: 'https://www.google.com/search?q=' + q('site:car.gr ' + part + ' ' + carDesc) });
+  links.push({ label: '📰 xe.gr', url: 'https://www.xe.gr/search?q=' + q(part + ' ' + carDesc) });
+  links.push({ label: '📰 Google site:xe.gr', url: 'https://www.google.com/search?q=' + q('site:xe.gr ' + part + ' ' + carDesc) });
+  links.push({ label: '📘 Facebook Marketplace', url: 'https://www.facebook.com/marketplace/search/?query=' + q(part + ' ' + carDesc) });
+  if (vin) {
+    links.push({ label: '📚 Partsouq (κατάλογος OEM με VIN)', url: 'https://partsouq.com/en/search/all?q=' + q(vin) });
+    links.push({ label: '📚 7zap (κατάλογοι ανταλλακτικών)', url: 'https://7zap.com/en/catalog/cars/' });
+    if (/BMW|Mini/.test(make)) {
+      links.push({ label: '📚 RealOEM (BMW/Mini με VIN)', url: 'https://www.realoem.com/bmw/enUS/select?vin=' + q(vin.slice(-7)) });
+    } else {
+      links.push({ label: '📚 RealOEM (μόνο BMW/Mini)', url: 'https://www.realoem.com/bmw/enUS/select' });
+    }
+  }
+  return links;
+}
+function openPartSearch(v, prefillPart) {
+  const vin = cleanVin(v.vin);
+  const info = vinInfoText(vin);
+  openModal('<h2>🔎 Εύρεση ανταλλακτικού</h2>' +
+    '<p><b>' + esc(v.name) + '</b>' + (v.model ? ' · ' + esc(v.model) : '') + (v.year ? ' · ' + esc(v.year) : '') + '</p>' +
+    (vin
+      ? '<p class="task-meta">VIN: <b>' + esc(vin) + '</b> <button class="btn small" id="ps-copy">📋 Αντιγραφή VIN</button>' +
+        (info ? '<br>' + esc(info) : '') + '</p>'
+      : '<div class="notice">Δεν έχεις καταχωρήσει VIN για αυτό το όχημα. Πρόσθεσέ το από την επεξεργασία οχήματος για ακριβέστερη αναζήτηση.</div>') +
+    '<label class="field">Ανταλλακτικό<input id="ps-part" value="' + esc(prefillPart || '') + '" placeholder="π.χ. φίλτρο λαδιού"></label>' +
+    '<div id="ps-links"></div>' +
+    '<p class="task-meta">Οι σύνδεσμοι ανοίγουν σε νέα καρτέλα και χρειάζονται σύνδεση στο διαδίκτυο. Για καταλόγους OEM (7zap, RealOEM) επικόλλησε το VIN στη σελίδα αναζήτησης.</p>' +
+    '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
+  const input = document.getElementById('ps-part');
+  function refresh() {
+    const part = input.value.trim() || 'ανταλλακτικό';
+    document.getElementById('ps-links').innerHTML =
+      partSearchLinks(v, part).map((l) =>
+        '<p style="margin:8px 0"><a href="' + l.url + '" target="_blank" rel="noopener">' + esc(l.label) + '</a></p>').join('');
+  }
+  input.addEventListener('input', refresh);
+  refresh();
+  const cp = document.getElementById('ps-copy');
+  if (cp) cp.addEventListener('click', () => copyText(vin, cp));
+}
+
+/* ---------- Συνδέσεις UI ---------- */
+document.getElementById('btn-add-vehicle').addEventListener('click', () => openVehicleForm(null));
+document.getElementById('btn-import-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
+document.getElementById('btn-backup').addEventListener('click', openSettings);
+document.getElementById('nav-home').addEventListener('click', () => { currentVehicleId = null; render(); window.scrollTo(0, 0); });
+document.getElementById('nav-add-history').addEventListener('click', () => openHistoryForm(currentVehicleId));
+document.getElementById('nav-settings').addEventListener('click', openSettings);
+document.getElementById('btn-back').addEventListener('click', () => { currentVehicleId = null; render(); window.scrollTo(0, 0); });
+document.getElementById('fr-add-vehicle').addEventListener('click', () => openVehicleForm(null));
+document.getElementById('fr-import').addEventListener('click', () => document.getElementById('joplin-input').click());
+document.getElementById('fr-demo').addEventListener('click', loadDemo);
+document.getElementById('joplin-input').addEventListener('change', (e) => { handleJoplinFiles(e.target.files); e.target.value = ''; });
+document.getElementById('backup-input').addEventListener('change', (e) => {
+  if (e.target.files[0]) importBackup(e.target.files[0]);
+  e.target.value = '';
+});
+
+/* ---------- Service Worker ---------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
+
+render();
