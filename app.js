@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '4 · 17/12/2026';
+const APP_VERSION = '5 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -244,14 +244,15 @@ backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModa
 
 /* ---------- Κεντρική οθόνη ---------- */
 function goHome() {
-  currentVehicleId = null;
   closeModal();
+  if (history.state && history.state.vehicleId) { history.back(); return; }
+  currentVehicleId = null;
   render();
   window.scrollTo(0, 0);
 }
 function openVehicle(id, fromPop) {
   currentVehicleId = id;
-  if (!fromPop) { try { history.pushState({ vehicleId: id }, ''); } catch (e) { /* ignore */ } }
+  if (!fromPop && !(history.state && history.state.vehicleId === id)) { try { history.pushState({ vehicleId: id }, ''); } catch (e) { /* ignore */ } }
   render();
   window.scrollTo(0, 0);
 }
@@ -1050,7 +1051,7 @@ document.getElementById('nav-add-history').addEventListener('click', () => openH
 document.getElementById('nav-settings').addEventListener('click', openSettings);
 document.getElementById('btn-back').addEventListener('click', goHome);
 document.getElementById('app-title').addEventListener('click', goHome);
-window.addEventListener('popstate', (e) => { const id = e.state && e.state.vehicleId; if (id && vehicleById(id)) openVehicle(id, true); else { currentVehicleId = null; closeModal(); render(); window.scrollTo(0, 0); } });
+window.addEventListener('popstate', (e) => { const id = e.state && e.state.vehicleId; if (id && id === currentVehicleId) { history.back(); return; } if (id && vehicleById(id)) openVehicle(id, true); else { currentVehicleId = null; closeModal(); render(); window.scrollTo(0, 0); } });
 document.getElementById('fr-add-vehicle').addEventListener('click', () => openVehicleForm(null));
 document.getElementById('fr-import').addEventListener('click', () => document.getElementById('joplin-input').click());
 document.getElementById('fr-demo').addEventListener('click', loadDemo);
