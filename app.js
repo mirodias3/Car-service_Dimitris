@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '6 · 17/12/2026';
+const APP_VERSION = '7 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -60,13 +60,21 @@ function loadState() {
   } catch (e) { /* ignore */ }
   return { vehicles: [], history: [] };
 }
-function saveState() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function saveState() {
+  localStorage.setItem(LS_KEY, JSON.stringify(state));
+  scheduleSnapshot();
+  scheduleGithubSync();
+}
 
 /* ---------- IndexedDB για φωτογραφίες ---------- */
 function idbOpen() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('carServicePhotos', 1);
-    req.onupgradeneeded = () => { req.result.createObjectStore('photos'); };
+    const req = indexedDB.open('carServicePhotos', 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos');
+      if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots');
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -850,6 +858,112 @@ function openImportConfirm(parsed) {
   });
 }
 
+/* ---------- Αυτόματα αντίγραφα ---------- */
+const AUTO_KEY = 'carServiceApp.lastAutoBackup';
+const GH_KEY = 'carServiceApp.githubSync';
+let snapTimer = null, ghTimer = null;
+
+function idbPut(store, key, val) {
+  return idbOpen().then((db) => new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(val, key);
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+  }));
+}
+function idbGet(store, key) {
+  return idbOpen().then((db) => new Promise((res, rej) => {
+    const rq = db.transaction(store, 'readonly').objectStore(store).get(key);
+    rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+  }));
+}
+function idbKeys(store) {
+  return idbOpen().then((db) => new Promise((res, rej) => {
+    const rq = db.transaction(store, 'readonly').objectStore(store).getAllKeys();
+    rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error);
+  }));
+}
+function idbDel(store, key) {
+  return idbOpen().then((db) => new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).delete(key);
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+  }));
+}
+
+/* Στιγμιότυπο σε IndexedDB μετά από κάθε αλλαγή (κρατά τα 5 τελευταία) */
+function scheduleSnapshot() {
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(async () => {
+    try {
+      const key = 'snap-' + new Date().toISOString();
+      await idbPut('snapshots', key, JSON.stringify(state));
+      const keys = (await idbKeys('snapshots')).sort();
+      while (keys.length > 5) await idbDel('snapshots', keys.shift());
+    } catch (e) { /* η IndexedDB μπορεί να μην είναι διαθέσιμη */ }
+  }, 1500);
+}
+async function restoreLatestSnapshot() {
+  try {
+    const keys = (await idbKeys('snapshots')).sort();
+    if (!keys.length) { alert('Δεν υπάρχει αυτόματο στιγμιότυπο ακόμη.'); return; }
+    const raw = await idbGet('snapshots', keys[keys.length - 1]);
+    const snap = JSON.parse(raw);
+    if (!snap || !snap.vehicles) throw new Error('bad');
+    if (!confirm('Επαναφορά από το αυτόματο στιγμιότυπο ' + keys[keys.length - 1].replace('snap-', '').slice(0, 16).replace('T', ' ') + '; Θα αντικαταστήσει τα τρέχοντα δεδομένα.')) return;
+    state = snap;
+    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    currentVehicleId = null; render();
+    alert('Η επαναφορά από στιγμιότυπο ολοκληρώθηκε.');
+  } catch (e) { alert('Δεν βρέθηκε έγκυρο στιγμιότυπο.'); }
+}
+
+/* Αυτόματη λήψη αρχείου backup στις Λήψεις κάθε 7 ημέρες */
+async function maybeAutoDownload() {
+  try {
+    if (!state.vehicles.length) return;
+    const last = localStorage.getItem(AUTO_KEY);
+    const due = !last || (Date.now() - new Date(last).getTime() > 7 * 24 * 3600 * 1000);
+    if (!due) return;
+    await exportBackup();
+    localStorage.setItem(AUTO_KEY, new Date().toISOString());
+  } catch (e) { /* ignore */ }
+}
+
+/* Συγχρονισμός backup σε ιδιωτικό GitHub repository (προαιρετικό) */
+function ghConfig() {
+  try { return JSON.parse(localStorage.getItem(GH_KEY) || 'null'); } catch (e) { return null; }
+}
+function scheduleGithubSync() {
+  const cfg = ghConfig();
+  if (!cfg || !cfg.token || !cfg.repo) return;
+  clearTimeout(ghTimer);
+  ghTimer = setTimeout(() => { githubSyncNow(false).catch(() => {}); }, 4000);
+}
+async function githubSyncNow(manual) {
+  const cfg = ghConfig();
+  if (!cfg || !cfg.token || !cfg.repo) { if (manual) alert('Συμπλήρωσε πρώτα repository και token στις Ρυθμίσεις.'); return; }
+  const photos = {};
+  for (const h of state.history) {
+    for (const pid of (h.photoIds || [])) {
+      const blob = await photoGet(pid);
+      if (blob) photos[pid] = await blobToDataURL(blob);
+    }
+  }
+  const payload = { app: 'car-service', version: 1, exportedAt: new Date().toISOString(), state, photos };
+  const content = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+  const api = 'https://api.github.com/repos/' + cfg.repo + '/contents/backup.json';
+  const headers = { 'Authorization': 'Bearer ' + cfg.token, 'Accept': 'application/vnd.github+json' };
+  let sha = null;
+  const getResp = await fetch(api, { headers });
+  if (getResp.ok) { const j = await getResp.json(); sha = j.sha; }
+  const body = { message: 'Αυτόματο αντίγραφο ' + todayISO(), content };
+  if (sha) body.sha = sha;
+  const putResp = await fetch(api, { method: 'PUT', headers, body: JSON.stringify(body) });
+  if (!putResp.ok) throw new Error('GitHub ' + putResp.status);
+  localStorage.setItem(AUTO_KEY, new Date().toISOString());
+  if (manual) alert('Το αντίγραφο ανέβηκε στο GitHub (' + cfg.repo + ').');
+}
+
 /* ---------- Backup ---------- */
 async function exportBackup() {
   const photos = {};
@@ -892,6 +1006,15 @@ function openSettings() {
     '<button class="btn" id="set-demo">🧪 Δοκιμαστικά δεδομένα</button>' +
     '</div>' +
     '<h3>Εισαγωγή Joplin</h3><p class="task-meta">Στο Joplin: File → Export → Markdown (ή εξαγωγή notebook). Μετά εδώ πάτα «Εισαγωγή από Joplin» και διάλεξε τα αρχεία .md. Η εφαρμογή αναγνωρίζει ημερομηνία, χιλιόμετρα και είδος εργασίας και σου δείχνει οθόνη επιβεβαίωσης.</p>' +
+    '<h3>Αυτόματα αντίγραφα ασφαλείας</h3>' +
+    '<p class="task-meta">Η εφαρμογή κρατά αυτόματα τα 5 τελευταία στιγμιότυπα των δεδομένων και κατεβάζει αρχείο αντιγράφου στις Λήψεις κάθε 7 ημέρες. Τελευταίο αυτόματο αντίγραφο: <b>' + esc(lastAutoText()) + '</b>.</p>' +
+    '<div class="btn-row"><button class="btn" id="set-snapshot">↩️ Επαναφορά από αυτόματο στιγμιότυπο</button></div>' +
+    '<h3>Συγχρονισμός στο GitHub (προαιρετικό, για πλήρη ασφάλεια)</h3>' +
+    '<p class="task-meta">Αν συνδέσεις ένα <b>ιδιωτικό</b> GitHub repository, κάθε αλλαγή ανεβάζει αυτόματα αντίγραφο εκεί — ακόμη κι αν χαθεί το κινητό, τα δεδομένα μένουν. Χρειάζεται token με δικαίωμα Contents μόνο σε αυτό το repository.</p>' +
+    '<label class="field">Repository (π.χ. mirodias3/car-service-backup)<input id="gh-repo" value="' + esc((ghConfig() || {}).repo || '') + '"></label>' +
+    '<label class="field">Token<input id="gh-token" type="password" value="' + esc((ghConfig() || {}).token || '') + '"></label>' +
+    '<div class="btn-row"><button class="btn" id="gh-save">💾 Αποθήκευση σύνδεσης GitHub</button>' +
+    '<button class="btn" id="gh-now">☁️ Ανέβασμα αντιγράφου τώρα</button></div>' +
     '<h3>Εγκατάσταση στο Android</h3><p class="task-meta">Άνοιξε τη σελίδα στο Chrome → μενού ⋮ → «Εγκατάσταση εφαρμογής» ή «Προσθήκη στην αρχική οθόνη». Μετά δουλεύει και offline.</p>' +
     '<h3>Έκδοση εφαρμογής</h3><p class="task-meta">Έκδοση ' + APP_VERSION + '. Αν δεν βλέπεις αυτή την έκδοση μετά από ενημέρωση, πάτα το κουμπί ενημέρωσης — καθαρίζει μόνο την προσωρινή μνήμη, τα δεδομένα σου μένουν.</p>' +
     '<div class="btn-row"><button class="btn" id="set-update">🔄 Έλεγχος για ενημέρωση</button></div>' +
@@ -901,6 +1024,22 @@ function openSettings() {
   document.getElementById('set-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
   document.getElementById('set-demo').addEventListener('click', loadDemo);
   document.getElementById('set-update').addEventListener('click', forceUpdate);
+  document.getElementById('set-snapshot').addEventListener('click', restoreLatestSnapshot);
+  document.getElementById('gh-save').addEventListener('click', () => {
+    const repo = document.getElementById('gh-repo').value.trim();
+    const token = document.getElementById('gh-token').value.trim();
+    if (!repo || !token) { alert('Συμπλήρωσε repository και token.'); return; }
+    localStorage.setItem(GH_KEY, JSON.stringify({ repo, token }));
+    alert('Η σύνδεση GitHub αποθηκεύτηκε. Πάτα «Ανέβασμα αντιγράφου τώρα» για δοκιμή.');
+  });
+  document.getElementById('gh-now').addEventListener('click', () => {
+    githubSyncNow(true).catch((e) => alert('Το ανέβασμα απέτυχε: ' + e.message + '. Έλεγξε repository και token.'));
+  });
+}
+
+function lastAutoText() {
+  const last = localStorage.getItem(AUTO_KEY);
+  return last ? fmtDate(last.slice(0, 10)) : 'κανένα ακόμη';
 }
 
 /* ---------- Δοκιμαστικά δεδομένα ---------- */
@@ -1119,3 +1258,4 @@ if ('serviceWorker' in navigator) {
 }
 
 render();
+setTimeout(maybeAutoDownload, 2500);
