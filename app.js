@@ -2,6 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
+const APP_VERSION = '4 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -242,16 +243,41 @@ function closeModal() { backdrop.classList.add('hidden'); modalContent.innerHTML
 backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
 
 /* ---------- Κεντρική οθόνη ---------- */
+function goHome() {
+  currentVehicleId = null;
+  closeModal();
+  render();
+  window.scrollTo(0, 0);
+}
+function openVehicle(id, fromPop) {
+  currentVehicleId = id;
+  if (!fromPop) { try { history.pushState({ vehicleId: id }, ''); } catch (e) { /* ignore */ } }
+  render();
+  window.scrollTo(0, 0);
+}
 function render() {
   const home = document.getElementById('view-home');
   const veh = document.getElementById('view-vehicle');
-  if (currentVehicleId && vehicleById(currentVehicleId)) {
-    home.classList.add('hidden'); veh.classList.remove('hidden');
-    renderVehicleDetail(vehicleById(currentVehicleId));
-  } else {
-    currentVehicleId = null;
+  try {
+    if (currentVehicleId && vehicleById(currentVehicleId)) {
+      home.classList.add('hidden'); veh.classList.remove('hidden');
+      renderVehicleDetail(vehicleById(currentVehicleId));
+    } else {
+      currentVehicleId = null;
+      veh.classList.add('hidden'); home.classList.remove('hidden');
+      renderHome();
+    }
+  } catch (err) {
+    /* Αν κάτι σπάσει στην εμφάνιση, δείξε σφάλμα με έξοδο διαφυγής αντί να κολλήσει η οθόνη */
     veh.classList.add('hidden'); home.classList.remove('hidden');
-    renderHome();
+    currentVehicleId = null;
+    const sum = document.getElementById('summary');
+    sum.innerHTML = '<div class="card"><h2>⚠️ Κάτι πήγε στραβά στην εμφάνιση</h2>' +
+      '<p class="task-meta">' + esc(err && err.message ? err.message : String(err)) + '</p>' +
+      '<div class="btn-row"><button class="btn primary" id="err-home">← Αρχική οθόνη</button>' +
+      '<button class="btn" id="err-reload">🔄 Επαναφόρτωση</button></div></div>';
+    document.getElementById('err-home').addEventListener('click', () => { try { renderHome(); } catch (e) { location.reload(); } });
+    document.getElementById('err-reload').addEventListener('click', () => location.reload());
   }
   document.getElementById('nav-home').classList.toggle('active', !currentVehicleId);
 }
@@ -299,7 +325,7 @@ function renderHome() {
 
 function bindHomeEvents(root) {
   root.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => {
-    currentVehicleId = el.getAttribute('data-open'); render(); window.scrollTo(0, 0);
+    openVehicle(el.getAttribute('data-open'));
   }));
   root.querySelectorAll('[data-tick]').forEach((el) => el.addEventListener('click', () => {
     const [vid, tid] = el.getAttribute('data-tick').split('|');
@@ -844,11 +870,14 @@ function openSettings() {
     '</div>' +
     '<h3>Εισαγωγή Joplin</h3><p class="task-meta">Στο Joplin: File → Export → Markdown (ή εξαγωγή notebook). Μετά εδώ πάτα «Εισαγωγή από Joplin» και διάλεξε τα αρχεία .md. Η εφαρμογή αναγνωρίζει ημερομηνία, χιλιόμετρα και είδος εργασίας και σου δείχνει οθόνη επιβεβαίωσης.</p>' +
     '<h3>Εγκατάσταση στο Android</h3><p class="task-meta">Άνοιξε τη σελίδα στο Chrome → μενού ⋮ → «Εγκατάσταση εφαρμογής» ή «Προσθήκη στην αρχική οθόνη». Μετά δουλεύει και offline.</p>' +
+    '<h3>Έκδοση εφαρμογής</h3><p class="task-meta">Έκδοση ' + APP_VERSION + '. Αν δεν βλέπεις αυτή την έκδοση μετά από ενημέρωση, πάτα το κουμπί ενημέρωσης — καθαρίζει μόνο την προσωρινή μνήμη, τα δεδομένα σου μένουν.</p>' +
+    '<div class="btn-row"><button class="btn" id="set-update">🔄 Έλεγχος για ενημέρωση</button></div>' +
     '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
   document.getElementById('set-export').addEventListener('click', exportBackup);
   document.getElementById('set-import').addEventListener('click', () => document.getElementById('backup-input').click());
   document.getElementById('set-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
   document.getElementById('set-demo').addEventListener('click', loadDemo);
+  document.getElementById('set-update').addEventListener('click', forceUpdate);
 }
 
 /* ---------- Δοκιμαστικά δεδομένα ---------- */
@@ -996,6 +1025,8 @@ function openPartSearch(v, prefillPart) {
     '<label class="field">Ανταλλακτικό<input id="ps-part" value="' + esc(prefillPart || '') + '" placeholder="π.χ. φίλτρο λαδιού"></label>' +
     '<div id="ps-links"></div>' +
     '<p class="task-meta">Οι σύνδεσμοι ανοίγουν σε νέα καρτέλα και χρειάζονται σύνδεση στο διαδίκτυο. Για καταλόγους OEM (7zap, RealOEM) επικόλλησε το VIN στη σελίδα αναζήτησης.</p>' +
+    '<h3>Έκδοση εφαρμογής</h3><p class="task-meta">Έκδοση ' + APP_VERSION + '. Αν δεν βλέπεις αυτή την έκδοση μετά από ενημέρωση, πάτα το κουμπί ενημέρωσης — καθαρίζει μόνο την προσωρινή μνήμη, τα δεδομένα σου μένουν.</p>' +
+    '<div class="btn-row"><button class="btn" id="set-update">🔄 Έλεγχος για ενημέρωση</button></div>' +
     '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
   const input = document.getElementById('ps-part');
   function refresh() {
@@ -1014,10 +1045,12 @@ function openPartSearch(v, prefillPart) {
 document.getElementById('btn-add-vehicle').addEventListener('click', () => openVehicleForm(null));
 document.getElementById('btn-import-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
 document.getElementById('btn-backup').addEventListener('click', openSettings);
-document.getElementById('nav-home').addEventListener('click', () => { currentVehicleId = null; render(); window.scrollTo(0, 0); });
+document.getElementById('nav-home').addEventListener('click', goHome);
 document.getElementById('nav-add-history').addEventListener('click', () => openHistoryForm(currentVehicleId));
 document.getElementById('nav-settings').addEventListener('click', openSettings);
-document.getElementById('btn-back').addEventListener('click', () => { currentVehicleId = null; render(); window.scrollTo(0, 0); });
+document.getElementById('btn-back').addEventListener('click', goHome);
+document.getElementById('app-title').addEventListener('click', goHome);
+window.addEventListener('popstate', (e) => { const id = e.state && e.state.vehicleId; if (id && vehicleById(id)) openVehicle(id, true); else { currentVehicleId = null; closeModal(); render(); window.scrollTo(0, 0); } });
 document.getElementById('fr-add-vehicle').addEventListener('click', () => openVehicleForm(null));
 document.getElementById('fr-import').addEventListener('click', () => document.getElementById('joplin-input').click());
 document.getElementById('fr-demo').addEventListener('click', loadDemo);
@@ -1028,8 +1061,38 @@ document.getElementById('backup-input').addEventListener('change', (e) => {
 });
 
 /* ---------- Service Worker ---------- */
+async function forceUpdate() {
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update();
+    }
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch (e) { /* συνεχίζουμε με επαναφόρτωση */ }
+  location.reload();
+}
+window.addEventListener('error', (e) => {
+  if (document.getElementById('error-banner')) return;
+  const b = document.createElement('div');
+  b.id = 'error-banner';
+  b.innerHTML = '<b>⚠️ Σφάλμα εφαρμογής:</b> ' + esc(e.message || 'άγνωστο σφάλμα') +
+    '<div class="btn-row"><button class="btn primary" id="eb-home">← Αρχική οθόνη</button>' +
+    '<button class="btn" id="eb-reload">🔄 Επαναφόρτωση</button></div>';
+  document.body.appendChild(b);
+  document.getElementById('eb-home').addEventListener('click', () => { b.remove(); goHome(); });
+  document.getElementById('eb-reload').addEventListener('click', () => location.reload());
+});
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').then((reg) => { reg.update().catch(() => {}); }).catch(() => {});
+  });
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloaded) return; swReloaded = true; location.reload();
+  });
 }
 
 render();

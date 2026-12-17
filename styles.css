@@ -83,3 +83,10 @@ th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04
 .total-line{display:flex;justify-content:space-between;font-size:15px;padding:6px 0;border-top:1px solid #edf0f4}
 .empty{color:var(--muted);text-align:center;padding:22px 10px}
 a{color:var(--blue)}
+
+.back-btn{position:sticky;top:64px;z-index:5;display:block;width:100%;margin:8px 0 12px;padding:12px;font-size:16px;font-weight:600;background:#1565c0;color:#fff;border-color:#1565c0}
+
+#app-title{cursor:pointer}
+.version-note{color:var(--muted);font-size:12.5px;margin-top:10px}
+#error-banner{position:fixed;left:10px;right:10px;bottom:76px;z-index:60;background:#fff3e0;border:1px solid #ffb74d;color:#4e342e;border-radius:12px;padding:12px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+#error-banner .btn-row{margin-top:8px}
