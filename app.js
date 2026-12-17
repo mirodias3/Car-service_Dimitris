@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '9 · 17/12/2026';
+const APP_VERSION = '10 · 17/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -253,11 +253,12 @@ function taskStatus(vehicle, task) {
   }
 
   let status, sortKey;
+  const noDue = dueDate == null && dueKm == null && !inspectDue && !insp && !iv.km && !iv.months;
   if (inspectedOk) { status = 'ok'; sortKey = 2; }
-  else if (inspectDue && !overdue) { status = 'inspect'; sortKey = 1; }
-  else if (inspectDue && overdue) { status = 'inspect'; sortKey = 0; }
   else if (overdue) { status = 'overdue'; sortKey = 0; }
+  else if (inspectDue) { status = 'inspect'; sortKey = 1; }
   else if (soon) { status = 'soon'; sortKey = 1; }
+  else if (noDue) { status = 'unknown'; sortKey = 3; }
   else { status = 'ok'; sortKey = 2; }
   const urgency = Math.min(
     effRemDays != null ? effRemDays : 99999,
@@ -361,7 +362,8 @@ function renderHome() {
       .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
     const overdueCount = rows.filter((r) => r.st.status === 'overdue').length;
     const soonCount = rows.filter((r) => r.st.status === 'soon').length;
-    const nextRow = rows.find((r) => r.st.status === 'overdue' || r.st.status === 'soon');
+    const inspectCount = rows.filter((r) => r.st.status === 'inspect').length;
+    const nextRow = rows.find((r) => r.st.status === 'overdue' || r.st.status === 'soon' || r.st.status === 'inspect');
     const card = document.createElement('div');
     card.className = 'vehicle-card picker-card';
     card.setAttribute('data-open', v.id);
@@ -370,8 +372,9 @@ function renderHome() {
       '<div class="vehicle-sub">' + esc([v.model, v.year, v.plate].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="vehicle-sub">' +
         (overdueCount ? '<b style="color:var(--red)">' + overdueCount + ' εκπρόθεσμες</b> ' : '') +
-        (soonCount ? '<b style="color:var(--amber)">' + soonCount + ' πλησιάζουν</b>' : '') +
-        (!overdueCount && !soonCount ? 'Όλα εντάξει ✓' : '') +
+        (soonCount ? '<b style="color:var(--amber)">' + soonCount + ' πλησιάζουν</b> ' : '') +
+        (inspectCount ? '<b style="color:var(--amber)">🔍 ' + inspectCount + ' για έλεγχο</b>' : '') +
+        (!overdueCount && !soonCount && !inspectCount ? 'Όλα εντάξει ✓' : '') +
       '</div>' +
       (nextRow ? '<div class="vehicle-sub">Επόμενη δουλειά: <b>' + esc(nextRow.t.name) + '</b></div>' : '') +
       '</div>' +
