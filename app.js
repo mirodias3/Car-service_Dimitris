@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '12 · 18/12/2026';
+const APP_VERSION = '13 · 18/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -314,6 +314,21 @@ function dueText(vehicle, task, st) {
   return parts.join('<br>');
 }
 
+
+let expandedTaskId = null;
+function shortDue(st) {
+  if (!st.last) return 'χωρίς ιστορικό';
+  if (st.status === 'inspect') return 'ώρα για έλεγχο';
+  const bits = [];
+  if (st.remKm != null) bits.push(st.remKm >= 0 ? 'σε ' + fmtKm(st.remKm) : 'πέρασες ' + fmtKm(-st.remKm));
+  if (st.remDays != null) bits.push(st.remDays >= 0 ? 'σε ' + st.remDays + ' ημ.' : 'πριν ' + (-st.remDays) + ' ημ.');
+  return bits.join(' · ') || '—';
+}
+function statusDot(st) {
+  const c = st.status === 'overdue' ? '#d64545' : (st.status === 'soon' || st.status === 'inspect') ? '#e8a13a' : st.status === 'ok' ? '#3aa655' : '#9aa3ad';
+  return '<span class="dot" style="background:' + c + '"></span>';
+}
+
 /* ---------- Modal ---------- */
 const backdrop = document.getElementById('modal-backdrop');
 const modalContent = document.getElementById('modal-content');
@@ -456,14 +471,29 @@ function renderVehicleDetail(v) {
     .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
   html += '<div class="card"><h3>🧰 Δουλειές service</h3>';
   taskRows.forEach(({ t, st }) => {
-    html += '<div class="task-row">' +
-      '<button class="tick-btn" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>' +
-      '<div class="task-main"><div class="task-name">' + esc(t.name) + '</div>' +
-      '<div class="task-meta">' + dueText(v, t, st) + '</div></div>' +
-      statusChip(st) +
-      '<button class="mini-btn" data-parts="' + v.id + '|' + t.id + '" title="Εύρεση ανταλλακτικού">🔎</button>' +
-      '<button class="mini-btn" data-taskmenu="' + v.id + '|' + t.id + '" title="Επιλογές">⋯</button>' +
-      '</div>';
+    const open = expandedTaskId === t.id;
+    html += '<div class="task-line' + (open ? ' open' : '') + '" data-expand="' + t.id + '">' +
+      statusDot(st) +
+      '<span class="task-line-name">' + esc(t.name) + '</span>' +
+      '<span class="task-line-due">' + esc(shortDue(st)) + '</span>' +
+      '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>' +
+      '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
+    if (open) {
+      const iv = [];
+      if (t.km) iv.push('κάθε ' + fmtKm(t.km));
+      if (t.months) iv.push('κάθε ' + t.months + ' μήνες');
+      html += '<div class="task-detail">' +
+        '<div class="task-meta">' + dueText(v, t, st) + '</div>' +
+        (iv.length ? '<div class="task-meta">Διάστημα: ' + iv.join(' ή ') + '</div>' : '') +
+        (t.source ? '<div class="task-meta">📖 ' + esc(t.source) + '</div>' : '') +
+        '<div class="btn-row">' +
+        '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε τώρα</button>' +
+        '<button class="btn small" data-inspect="' + v.id + '|' + t.id + '">🔍 Έλεγχος OK</button>' +
+        '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
+        ((v.manuals && v.manuals.length) ? '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' : '') +
+        '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
+        '</div></div>';
+    }
   });
   html += '</div>';
 
@@ -510,6 +540,24 @@ function renderVehicleDetail(v) {
   el.querySelectorAll('[data-taskmenu]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-taskmenu').split('|')[1];
     openTaskMenu(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-expand]').forEach((row) => row.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    const tid = row.getAttribute('data-expand');
+    expandedTaskId = expandedTaskId === tid ? null : tid;
+    render();
+  }));
+  el.querySelectorAll('[data-inspect]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-inspect').split('|')[1];
+    openInspectForm(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-manual]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-manual').split('|')[1];
+    const task = v.tasks.find((t) => t.id === tid);
+    const spec = (v.specs || []).find((sp) => sp.link && task.name.toLowerCase().includes(sp.item.toLowerCase().split(' ')[0]));
+    if (spec) window.open(spec.link, '_blank', 'noopener');
+    else if (v.manuals[0].local) openLocalManual(v.manuals[0]);
+    else window.open(v.manuals[0].url, '_blank', 'noopener');
   }));
   el.querySelectorAll('[data-histmenu]').forEach((b) => b.addEventListener('click', () =>
     openHistoryMenu(state.history.find((h) => h.id === b.getAttribute('data-histmenu')))));
