@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '11 · 18/12/2026';
+const APP_VERSION = '12 · 18/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -756,6 +756,7 @@ function openTaskMenu(v, task) {
     '<button class="btn primary" id="tm-done">✓ Έγινε τώρα</button>' +
     '<button class="btn" id="tm-inspect">🔍 Έλεγχος έγινε — OK, χωρίς αλλαγή</button>' +
     '<button class="btn" id="tm-parts">🔎 Εύρεση ανταλλακτικού</button>' +
+    ((v.manuals && v.manuals.length) ? '<button class="btn" id="tm-manual">📖 Manual — δες την επισκευή</button>' : '') +
     '<button class="btn" id="tm-snooze30">⏸ Αναβολή +30 ημέρες</button>' +
     '<button class="btn" id="tm-snooze500">⏸ Αναβολή +500 χλμ</button>' +
     ((task.snoozeDate || task.snoozeKm != null) ? '<button class="btn" id="tm-unsnooze">Άρση αναβολής</button>' : '') +
@@ -765,6 +766,14 @@ function openTaskMenu(v, task) {
   document.getElementById('tm-done').addEventListener('click', () => openDoneForm(v, task));
   document.getElementById('tm-inspect').addEventListener('click', () => openInspectForm(v, task));
   document.getElementById('tm-parts').addEventListener('click', () => openPartSearch(v, task.name.toLowerCase()));
+  const tmManual = document.getElementById('tm-manual');
+  if (tmManual) tmManual.addEventListener('click', () => {
+    closeModal();
+    const spec = (v.specs || []).find((s) => s.link && task.name.toLowerCase().includes(s.item.toLowerCase().split(' ')[0]));
+    if (spec) window.open(spec.link, '_blank', 'noopener');
+    else if (v.manuals[0].local) openLocalManual(v.manuals[0]);
+    else window.open(v.manuals[0].url, '_blank', 'noopener');
+  });
   document.getElementById('tm-snooze30').addEventListener('click', () => {
     const base = st.dueDate && st.dueDate > todayISO() ? st.dueDate : todayISO();
     const d = new Date(new Date(base + 'T00:00:00').getTime() + 30 * DAY);
@@ -1344,8 +1353,20 @@ const SPEC_TEMPLATE = [
   'Λάδι κινητήρα με φίλτρο (ποσότητα)', 'Ψυκτικό υγρό (ποσότητα)', 'Λάδι κιβωτίου (ποσότητα)', 'Υγρό φρένων (προδιαγραφή)'
 ];
 function renderPartsSpecs(v) {
-  v.parts = v.parts || []; v.specs = v.specs || [];
-  let h = '<div class="card"><h3>🔩 Ανταλλακτικά</h3>';
+  v.parts = v.parts || []; v.specs = v.specs || []; v.manuals = v.manuals || [];
+  let h = '<div class="card"><h3>📖 Manual</h3>';
+  if (!v.manuals.length) h += '<p class="empty">Κανένα manual ακόμη. Πρόσθεσε σύνδεσμο προς το επίσημο manual του οχήματος.</p>';
+  v.manuals.forEach((m) => {
+    h += '<div class="task-row"><div class="task-main"><div class="task-name">' + esc(m.name) + '</div>' +
+      '<div class="task-meta">' + (m.local ? '📱 Τοπικό αρχείο στο κινητό' : '🌐 Σύνδεσμος') + (m.notes ? ' · 📝 ' + esc(m.notes) : '') + '</div></div>' +
+      (m.local
+        ? '<button class="mini-btn" data-mlocal="' + m.id + '" title="Άνοιγμα τοπικού αρχείου">📖</button>'
+        : '<a class="mini-btn" href="' + esc(m.url) + '" target="_blank" rel="noopener" title="Άνοιγμα manual">📖</a>') +
+      '<button class="mini-btn" data-medit="' + m.id + '" title="Επεξεργασία">✏️</button></div>';
+  });
+  h += '<div class="btn-row"><button class="btn small primary" id="vd-madd">＋ Manual</button></div>' +
+    '<p class="task-meta">Το manual ανοίγει σε νέα καρτέλα. Για PDF μπορείς να βάλεις σύνδεσμο με σελίδα, π.χ. …/manual.pdf#page=251.</p></div>';
+  h += '<div class="card"><h3>🔩 Ανταλλακτικά</h3>';
   if (!v.parts.length) h += '<p class="empty">Καμία γραμμή ακόμη.</p>';
   v.parts.forEach((p) => {
     const meta = [p.partNo && ('Κωδ. ' + p.partNo), p.brand, p.price != null ? fmtMoney(p.price) : '', p.shop].filter(Boolean).map(esc).join(' · ');
@@ -1365,6 +1386,7 @@ function renderPartsSpecs(v) {
       (sp.value ? '<b>' + esc(sp.value) + '</b>' : '<span class="task-meta">— συμπλήρωσε από το manual</span>') + '</div>' +
       (sp.source ? '<div class="task-meta">Πηγή: ' + esc(sp.source) + '</div>' : '') +
       (sp.notes ? '<div class="task-meta">📝 ' + esc(sp.notes) + '</div>' : '') + '</div>' +
+      (sp.link ? '<a class="mini-btn" href="' + esc(sp.link) + '" target="_blank" rel="noopener" title="Δες το στο manual">📖</a>' : '') +
       '<button class="mini-btn" data-sedit="' + sp.id + '" title="Επεξεργασία">✏️</button></div>';
   });
   h += '<div class="btn-row"><button class="btn small primary" id="vd-sadd">＋ Ροπή / ποσότητα</button>' +
@@ -1393,6 +1415,77 @@ function bindPartsSpecs(el, v) {
   on('[data-pedit]', (b) => openPartForm(v, v.parts.find((p) => p.id === b.getAttribute('data-pedit'))));
   on('[data-sedit]', (b) => openSpecForm(v, v.specs.find((x) => x.id === b.getAttribute('data-sedit'))));
   on('[data-psearch]', (b) => openPartSearch(v, v.parts.find((p) => p.id === b.getAttribute('data-psearch')).name.toLowerCase()));
+  document.getElementById('vd-madd').addEventListener('click', () => openManualForm(v, null));
+  on('[data-medit]', (b) => openManualForm(v, v.manuals.find((x) => x.id === b.getAttribute('data-medit'))));
+  on('[data-mlocal]', (b) => openLocalManual(v.manuals.find((x) => x.id === b.getAttribute('data-mlocal'))));
+}
+
+/* Τοπικά manual: το αρχείο μένει στον φάκελο του κινητού, η εφαρμογή κρατά μόνο αναφορά */
+function idbManualHandles() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('carServiceManuals', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('handles');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function storeManualHandle(id, handle) {
+  try { const db = await idbManualHandles(); await new Promise((res, rej) => { const tx = db.transaction('handles', 'readwrite'); tx.objectStore('handles').put(handle, id); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) { /* χωρίς αποθήκευση αναφοράς */ }
+}
+async function loadManualHandle(id) {
+  try { const db = await idbManualHandles(); return await new Promise((res, rej) => { const rq = db.transaction('handles').objectStore('handles').get(id); rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error); }); } catch (e) { return null; }
+}
+function openFileObject(file) {
+  const url = URL.createObjectURL(file);
+  window.open(url, '_blank', 'noopener');
+}
+async function openLocalManual(m) {
+  if (!m) return;
+  const handle = await loadManualHandle(m.id);
+  if (handle && handle.queryPermission) {
+    try {
+      let perm = await handle.queryPermission({ mode: 'read' });
+      if (perm !== 'granted') perm = await handle.requestPermission({ mode: 'read' });
+      if (perm === 'granted') { openFileObject(await handle.getFile()); return; }
+    } catch (e) { /* πέφτει στον επιλογέα αρχείου */ }
+  }
+  if (window.showOpenFilePicker) {
+    try {
+      const [h] = await window.showOpenFilePicker({ types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }], multiple: false });
+      await storeManualHandle(m.id, h);
+      openFileObject(await h.getFile());
+      return;
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'application/pdf,.pdf';
+  inp.addEventListener('change', () => { if (inp.files && inp.files[0]) openFileObject(inp.files[0]); });
+  inp.click();
+}
+
+function openManualForm(v, m) {
+  const isNew = !m; m = m || { name: '', url: '', notes: '', local: false };
+  openModal('<h2>' + (isNew ? 'Νέο manual' : 'Manual') + '</h2>' +
+    '<label class="field">Όνομα (π.χ. Repair Manual Τόμος 1)<input id="mf-name" value="' + esc(m.name) + '"></label>' +
+    '<label class="field"><input type="checkbox" id="mf-local"' + (m.local ? ' checked' : '') + '> Τοπικό αρχείο στο κινητό (το επιλέγεις από τον φάκελό σου, δεν αποθηκεύεται στην εφαρμογή)</label>' +
+    '<label class="field">Σύνδεσμος (URL) — μόνο για manual στο internet<input id="mf-url" value="' + esc(m.url) + '" placeholder="https://…"></label>' +
+    '<label class="field">Σημειώσεις<textarea id="mf-notes" rows="2">' + esc(m.notes) + '</textarea></label>' +
+    '<div class="btn-row"><button class="btn primary" id="mf-save">Αποθήκευση</button>' +
+    (isNew ? '' : '<button class="btn" id="mf-del">🗑 Διαγραφή</button>') +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('mf-save').addEventListener('click', () => {
+    const name = document.getElementById('mf-name').value.trim();
+    const url = document.getElementById('mf-url').value.trim();
+    const local = document.getElementById('mf-local').checked;
+    if (!name || (!local && !url)) { alert('Δώσε όνομα και σύνδεσμο, ή σημείωσε τοπικό αρχείο.'); return; }
+    Object.assign(m, { name, url: local ? '' : url, local, notes: document.getElementById('mf-notes').value.trim() });
+    if (isNew) { m.id = uid(); v.manuals.push(m); }
+    saveState(); closeModal(); render();
+  });
+  const del = document.getElementById('mf-del');
+  if (del) del.addEventListener('click', () => {
+    if (!confirm('Διαγραφή «' + m.name + '»;')) return;
+    v.manuals = v.manuals.filter((x) => x.id !== m.id); saveState(); closeModal(); render();
+  });
 }
 function openPartForm(v, p) {
   const isNew = !p; p = p || { name: '', partNo: '', brand: '', price: null, shop: '', notes: '' };
@@ -1422,12 +1515,13 @@ function openPartForm(v, p) {
   });
 }
 function openSpecForm(v, sp) {
-  const isNew = !sp; sp = sp || { item: '', value: '', source: '', notes: '' };
+  const isNew = !sp; sp = sp || { item: '', value: '', source: '', notes: '', link: '' };
   openModal('<h2>' + (isNew ? 'Νέα ροπή / ποσότητα' : 'Ροπή / ποσότητα') + '</h2>' +
     '<label class="field">Εξάρτημα / υγρό<input id="sf-item" value="' + esc(sp.item) + '"></label>' +
     '<label class="field">Τιμή (π.χ. 38 Nm ή 4,2 L)<input id="sf-value" value="' + esc(sp.value) + '"></label>' +
     '<label class="field">Πηγή (manual, σελίδα)<input id="sf-source" value="' + esc(sp.source) + '"></label>' +
     '<label class="field">Σημειώσεις (π.χ. νέα ροδέλα, 2 φάσεις)<textarea id="sf-notes" rows="2">' + esc(sp.notes) + '</textarea></label>' +
+    '<label class="field">Σύνδεσμος στο manual (π.χ. …/manual.pdf#page=251)<input id="sf-link" value="' + esc(sp.link || '') + '"></label>' +
     '<div class="btn-row"><button class="btn primary" id="sf-save">Αποθήκευση</button>' +
     (isNew ? '' : '<button class="btn" id="sf-del">🗑 Διαγραφή</button>') +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
@@ -1435,7 +1529,8 @@ function openSpecForm(v, sp) {
     const item = document.getElementById('sf-item').value.trim();
     if (!item) { alert('Δώσε όνομα.'); return; }
     Object.assign(sp, { item, value: document.getElementById('sf-value').value.trim(),
-      source: document.getElementById('sf-source').value.trim(), notes: document.getElementById('sf-notes').value.trim() });
+      source: document.getElementById('sf-source').value.trim(), notes: document.getElementById('sf-notes').value.trim(),
+      link: document.getElementById('sf-link').value.trim() });
     if (isNew) { sp.id = uid(); v.specs.push(sp); }
     saveState(); closeModal(); render();
   });
