@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '10 · 17/12/2026';
+const APP_VERSION = '11 · 18/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -107,6 +107,22 @@ async function photoDelete(id) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => resolve();
   });
+}
+/* Σμίκρυνση φωτογραφιών (max 1600 px, JPEG) πριν την αποθήκευση */
+async function compressImage(file) {
+  try {
+    if (!file || !/^image\//.test(file.type) || /gif|svg/.test(file.type)) return file;
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const MAX = 1600;
+    const scale = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && file.size < 400000 && file.type === 'image/jpeg') { if (bmp.close) bmp.close(); return file; }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    if (bmp.close) bmp.close();
+    const out = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.82));
+    return out && out.size < file.size ? out : file;
+  } catch (e) { return file; }
 }
 function blobToDataURL(blob) {
   return new Promise((resolve) => {
@@ -451,6 +467,8 @@ function renderVehicleDetail(v) {
   });
   html += '</div>';
 
+  html += renderPartsSpecs(v);
+
   html += '<div class="card"><h3>💶 Κόστος ανά έτος</h3>';
   if (!years.length) html += '<p class="empty">Δεν υπάρχουν καταχωρήσεις ακόμη.</p>';
   years.forEach((y) => {
@@ -495,6 +513,7 @@ function renderVehicleDetail(v) {
   }));
   el.querySelectorAll('[data-histmenu]').forEach((b) => b.addEventListener('click', () =>
     openHistoryMenu(state.history.find((h) => h.id === b.getAttribute('data-histmenu')))));
+  bindPartsSpecs(el, v);
   hist.forEach((h) => { if (h.photoIds && h.photoIds.length) loadThumbs(h); });
 }
 
@@ -653,7 +672,7 @@ function openHistoryForm(vehicleId, presetTaskId) {
       notes: document.getElementById('hf-notes').value.trim(), photoIds: []
     };
     const files = document.getElementById('hf-photos').files;
-    for (const f of files) { const pid = uid(); await photoPut(pid, f); entry.photoIds.push(pid); }
+    for (const f of files) { const pid = uid(); await photoPut(pid, await compressImage(f)); entry.photoIds.push(pid); }
     state.history.push(entry);
     if (km != null && (veh.odometer == null || km > veh.odometer)) {
       veh.odometer = km;
@@ -716,7 +735,7 @@ function openDoneForm(v, task) {
       notes: document.getElementById('df-notes').value.trim(), photoIds: []
     };
     for (const f of document.getElementById('df-photos').files) {
-      const pid = uid(); await photoPut(pid, f); entry.photoIds.push(pid);
+      const pid = uid(); await photoPut(pid, await compressImage(f)); entry.photoIds.push(pid);
     }
     state.history.push(entry);
     task.snoozeDate = null; task.snoozeKm = null; task.nextInspectDate = null; task.nextInspectKm = null;
@@ -845,7 +864,7 @@ function openHistoryMenu(h) {
       h.notes = document.getElementById('he-notes').value.trim();
       h.photoIds = h.photoIds || [];
       for (const f of document.getElementById('he-photos').files) {
-        const pid = uid(); await photoPut(pid, f); h.photoIds.push(pid);
+        const pid = uid(); await photoPut(pid, await compressImage(f)); h.photoIds.push(pid);
       }
       saveState(); closeModal(); render();
     });
@@ -1037,29 +1056,97 @@ function scheduleGithubSync() {
   clearTimeout(ghTimer);
   ghTimer = setTimeout(() => { githubSyncNow(false).catch(() => {}); }, 4000);
 }
+const GH_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' };
+const GH_MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif' };
+let ghBusy = false, ghAgain = false;
+function ghApi(cfg, path) { return 'https://api.github.com/repos/' + cfg.repo + '/contents/' + path; }
+function ghHeaders(cfg, raw) {
+  return { 'Authorization': 'Bearer ' + cfg.token, 'Accept': raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' };
+}
+function blobToBase64(blob) { return blobToDataURL(blob).then((d) => d.split(',')[1]); }
+function allPhotoIds() {
+  const ids = [];
+  for (const h of state.history) for (const pid of (h.photoIds || [])) ids.push(pid);
+  return ids;
+}
+/* Λίστα φωτογραφιών στο repo: { id: filename } */
+async function ghListPhotos(cfg) {
+  const r = await fetch(ghApi(cfg, 'photos'), { headers: ghHeaders(cfg) });
+  if (r.status === 404) return {};
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+  const map = {};
+  (await r.json()).forEach((f) => { map[f.name.replace(/\.[^.]+$/, '')] = f.name; });
+  return map;
+}
 async function githubSyncNow(manual) {
   const cfg = ghConfig();
   if (!cfg || !cfg.token || !cfg.repo) { if (manual) alert('Συμπλήρωσε πρώτα repository και token στις Ρυθμίσεις.'); return; }
-  const photos = {};
-  for (const h of state.history) {
-    for (const pid of (h.photoIds || [])) {
+  if (ghBusy) { ghAgain = true; return; }
+  ghBusy = true;
+  try {
+    const ids = allPhotoIds();
+    const existing = await ghListPhotos(cfg);
+    /* Κάθε φωτογραφία ανεβαίνει μία φορά, ως δικό της αρχείο· το backup.json δεν τις περιέχει */
+    for (const pid of ids) {
+      if (existing[pid]) continue;
       const blob = await photoGet(pid);
-      if (blob) photos[pid] = await blobToDataURL(blob);
+      if (!blob) continue;
+      const ext = GH_EXT[blob.type] || 'jpg';
+      const put = await fetch(ghApi(cfg, 'photos/' + pid + '.' + ext), {
+        method: 'PUT', headers: ghHeaders(cfg),
+        body: JSON.stringify({ message: 'Φωτογραφία ' + pid, content: await blobToBase64(blob) })
+      });
+      if (!put.ok) throw new Error('GitHub ' + put.status + ' (φωτογραφία)');
     }
+    const payload = { app: 'car-service', version: 2, exportedAt: new Date().toISOString(), state, photoIds: ids };
+    const content = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    const api = ghApi(cfg, 'backup.json');
+    let sha = null;
+    const getResp = await fetch(api, { headers: ghHeaders(cfg) });
+    if (getResp.ok) { const j = await getResp.json(); sha = j.sha; }
+    const body = { message: 'Αυτόματο αντίγραφο ' + todayISO(), content };
+    if (sha) body.sha = sha;
+    const putResp = await fetch(api, { method: 'PUT', headers: ghHeaders(cfg), body: JSON.stringify(body) });
+    if (!putResp.ok) throw new Error('GitHub ' + putResp.status);
+    localStorage.setItem(AUTO_KEY, new Date().toISOString());
+    if (manual) alert('Το αντίγραφο ανέβηκε στο GitHub (' + cfg.repo + ').');
+  } finally {
+    ghBusy = false;
+    if (ghAgain) { ghAgain = false; scheduleGithubSync(); }
   }
-  const payload = { app: 'car-service', version: 1, exportedAt: new Date().toISOString(), state, photos };
-  const content = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-  const api = 'https://api.github.com/repos/' + cfg.repo + '/contents/backup.json';
-  const headers = { 'Authorization': 'Bearer ' + cfg.token, 'Accept': 'application/vnd.github+json' };
-  let sha = null;
-  const getResp = await fetch(api, { headers });
-  if (getResp.ok) { const j = await getResp.json(); sha = j.sha; }
-  const body = { message: 'Αυτόματο αντίγραφο ' + todayISO(), content };
-  if (sha) body.sha = sha;
-  const putResp = await fetch(api, { method: 'PUT', headers, body: JSON.stringify(body) });
-  if (!putResp.ok) throw new Error('GitHub ' + putResp.status);
-  localStorage.setItem(AUTO_KEY, new Date().toISOString());
-  if (manual) alert('Το αντίγραφο ανέβηκε στο GitHub (' + cfg.repo + ').');
+}
+/* Επαναφορά από το ιδιωτικό repo (backup.json + φάκελος photos) */
+async function githubRestore() {
+  const cfg = ghConfig();
+  if (!cfg || !cfg.token || !cfg.repo) { alert('Συμπλήρωσε πρώτα repository και token στις Ρυθμίσεις.'); return; }
+  try {
+    const r = await fetch(ghApi(cfg, 'backup.json'), { headers: ghHeaders(cfg, true) });
+    if (!r.ok) throw new Error('GitHub ' + r.status + ' — δεν βρέθηκε backup.json');
+    const payload = JSON.parse(await r.text());
+    if (!payload.state || !payload.state.vehicles || !payload.state.history) throw new Error('μη έγκυρο backup.json');
+    const cnt = payload.state.vehicles.length + ' οχήματα, ' + payload.state.history.length + ' καταχωρήσεις';
+    if (!confirm('Επαναφορά από το GitHub (' + cnt + ', αντίγραφο ' + String(payload.exportedAt || '').slice(0, 16).replace('T', ' ') + '); Θα αντικαταστήσει τα τρέχοντα δεδομένα.')) return;
+    let missing = 0;
+    if (payload.photos) {
+      for (const pid of Object.keys(payload.photos)) await photoPut(pid, dataURLToBlob(payload.photos[pid]));
+    } else {
+      const files = await ghListPhotos(cfg);
+      const ids = [];
+      for (const h of payload.state.history) for (const pid of (h.photoIds || [])) ids.push(pid);
+      for (const pid of ids) {
+        const fn = files[pid];
+        if (!fn) { missing++; continue; }
+        const pr = await fetch(ghApi(cfg, 'photos/' + fn), { headers: ghHeaders(cfg, true) });
+        if (!pr.ok) { missing++; continue; }
+        const ext = fn.split('.').pop().toLowerCase();
+        await photoPut(pid, new Blob([await pr.blob()], { type: GH_MIME[ext] || 'image/jpeg' }));
+      }
+    }
+    state = payload.state;
+    saveState();
+    currentVehicleId = null; render();
+    alert('Η επαναφορά από το GitHub ολοκληρώθηκε.' + (missing ? ' Δεν βρέθηκαν ' + missing + ' φωτογραφίες.' : ''));
+  } catch (e) { alert('Η επαναφορά απέτυχε: ' + e.message); }
 }
 
 /* ---------- Backup ---------- */
@@ -1112,7 +1199,8 @@ function openSettings() {
     '<label class="field">Repository (π.χ. mirodias3/car-service-backup)<input id="gh-repo" value="' + esc((ghConfig() || {}).repo || '') + '"></label>' +
     '<label class="field">Token<input id="gh-token" type="password" value="' + esc((ghConfig() || {}).token || '') + '"></label>' +
     '<div class="btn-row"><button class="btn" id="gh-save">💾 Αποθήκευση σύνδεσης GitHub</button>' +
-    '<button class="btn" id="gh-now">☁️ Ανέβασμα αντιγράφου τώρα</button></div>' +
+    '<button class="btn" id="gh-now">☁️ Ανέβασμα αντιγράφου τώρα</button>' +
+    '<button class="btn" id="gh-restore">⬇️ Επαναφορά από GitHub</button></div>' +
     '<h3>Εγκατάσταση στο Android</h3><p class="task-meta">Άνοιξε τη σελίδα στο Chrome → μενού ⋮ → «Εγκατάσταση εφαρμογής» ή «Προσθήκη στην αρχική οθόνη». Μετά δουλεύει και offline.</p>' +
     '<h3>Έκδοση εφαρμογής</h3><p class="task-meta">Έκδοση ' + APP_VERSION + '. Αν δεν βλέπεις αυτή την έκδοση μετά από ενημέρωση, πάτα το κουμπί ενημέρωσης — καθαρίζει μόνο την προσωρινή μνήμη, τα δεδομένα σου μένουν.</p>' +
     '<div class="btn-row"><button class="btn" id="set-update">🔄 Έλεγχος για ενημέρωση</button></div>' +
@@ -1130,6 +1218,7 @@ function openSettings() {
     localStorage.setItem(GH_KEY, JSON.stringify({ repo, token }));
     alert('Η σύνδεση GitHub αποθηκεύτηκε. Πάτα «Ανέβασμα αντιγράφου τώρα» για δοκιμή.');
   });
+  document.getElementById('gh-restore').addEventListener('click', githubRestore);
   document.getElementById('gh-now').addEventListener('click', () => {
     githubSyncNow(true).catch((e) => alert('Το ανέβασμα απέτυχε: ' + e.message + '. Έλεγξε repository και token.'));
   });
@@ -1248,6 +1337,115 @@ function fallbackCopy(text, done) {
   document.body.removeChild(ta); done();
 }
 
+/* ---------- Ανταλλακτικά και ροπές/ποσότητες ---------- */
+/* Οι τιμές ροπών ΔΕΝ προσυμπληρώνονται: συμπληρώνονται από το επίσημο manual του κάθε οχήματος, με πηγή. */
+const SPEC_TEMPLATE = [
+  'Τάπα λαδιού κινητήρα (ροπή)', 'Μπουζί (ροπή)', 'Παξιμάδια τροχών (ροπή)',
+  'Λάδι κινητήρα με φίλτρο (ποσότητα)', 'Ψυκτικό υγρό (ποσότητα)', 'Λάδι κιβωτίου (ποσότητα)', 'Υγρό φρένων (προδιαγραφή)'
+];
+function renderPartsSpecs(v) {
+  v.parts = v.parts || []; v.specs = v.specs || [];
+  let h = '<div class="card"><h3>🔩 Ανταλλακτικά</h3>';
+  if (!v.parts.length) h += '<p class="empty">Καμία γραμμή ακόμη.</p>';
+  v.parts.forEach((p) => {
+    const meta = [p.partNo && ('Κωδ. ' + p.partNo), p.brand, p.price != null ? fmtMoney(p.price) : '', p.shop].filter(Boolean).map(esc).join(' · ');
+    h += '<div class="task-row"><div class="task-main"><div class="task-name">' + esc(p.name) + '</div>' +
+      (meta ? '<div class="task-meta">' + meta + '</div>' : '') +
+      (p.notes ? '<div class="task-meta">📝 ' + esc(p.notes) + '</div>' : '') + '</div>' +
+      '<button class="mini-btn" data-psearch="' + p.id + '" title="Εύρεση">🔎</button>' +
+      '<button class="mini-btn" data-pedit="' + p.id + '" title="Επεξεργασία">✏️</button></div>';
+  });
+  h += '<div class="btn-row"><button class="btn small primary" id="vd-padd">＋ Ανταλλακτικό</button>' +
+    '<button class="btn small" id="vd-pfromtasks">Γραμμές από το πρόγραμμα service</button></div></div>';
+
+  h += '<div class="card"><h3>🔧 Ροπές και ποσότητες</h3>';
+  if (!v.specs.length) h += '<p class="empty">Καμία γραμμή ακόμη.</p>';
+  v.specs.forEach((sp) => {
+    h += '<div class="task-row"><div class="task-main"><div class="task-name">' + esc(sp.item) + ': ' +
+      (sp.value ? '<b>' + esc(sp.value) + '</b>' : '<span class="task-meta">— συμπλήρωσε από το manual</span>') + '</div>' +
+      (sp.source ? '<div class="task-meta">Πηγή: ' + esc(sp.source) + '</div>' : '') +
+      (sp.notes ? '<div class="task-meta">📝 ' + esc(sp.notes) + '</div>' : '') + '</div>' +
+      '<button class="mini-btn" data-sedit="' + sp.id + '" title="Επεξεργασία">✏️</button></div>';
+  });
+  h += '<div class="btn-row"><button class="btn small primary" id="vd-sadd">＋ Ροπή / ποσότητα</button>' +
+    '<button class="btn small" id="vd-sfromtpl">Κενές γραμμές-πρότυπο</button></div>' +
+    '<p class="task-meta">Γράφε μόνο τιμές από το επίσημο manual του οχήματος και σημείωσε την πηγή (π.χ. «Repair Manual RM… σελ. …»).</p></div>';
+  return h;
+}
+function bindPartsSpecs(el, v) {
+  const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b)));
+  document.getElementById('vd-padd').addEventListener('click', () => openPartForm(v, null));
+  document.getElementById('vd-sadd').addEventListener('click', () => openSpecForm(v, null));
+  document.getElementById('vd-pfromtasks').addEventListener('click', () => {
+    let added = 0;
+    v.tasks.forEach((t) => {
+      if (!v.parts.some((p) => p.name.toLowerCase() === t.name.toLowerCase())) { v.parts.push({ id: uid(), name: t.name, partNo: '', brand: '', price: null, shop: '', notes: '' }); added++; }
+    });
+    if (added) { saveState(); render(); } else alert('Υπάρχουν ήδη όλες οι γραμμές.');
+  });
+  document.getElementById('vd-sfromtpl').addEventListener('click', () => {
+    let added = 0;
+    SPEC_TEMPLATE.forEach((it) => {
+      if (!v.specs.some((x) => x.item === it)) { v.specs.push({ id: uid(), item: it, value: '', source: '', notes: '' }); added++; }
+    });
+    if (added) { saveState(); render(); } else alert('Υπάρχουν ήδη όλες οι γραμμές.');
+  });
+  on('[data-pedit]', (b) => openPartForm(v, v.parts.find((p) => p.id === b.getAttribute('data-pedit'))));
+  on('[data-sedit]', (b) => openSpecForm(v, v.specs.find((x) => x.id === b.getAttribute('data-sedit'))));
+  on('[data-psearch]', (b) => openPartSearch(v, v.parts.find((p) => p.id === b.getAttribute('data-psearch')).name.toLowerCase()));
+}
+function openPartForm(v, p) {
+  const isNew = !p; p = p || { name: '', partNo: '', brand: '', price: null, shop: '', notes: '' };
+  openModal('<h2>' + (isNew ? 'Νέο ανταλλακτικό' : 'Ανταλλακτικό') + '</h2>' +
+    '<label class="field">Όνομα<input id="pf-name" value="' + esc(p.name) + '"></label>' +
+    '<div class="field-row"><label class="field">Κωδικός (OEM / εναλλακτικός)<input id="pf-no" value="' + esc(p.partNo) + '"></label>' +
+    '<label class="field">Μάρκα<input id="pf-brand" value="' + esc(p.brand) + '"></label></div>' +
+    '<div class="field-row"><label class="field">Τελευταία τιμή (€)<input id="pf-price" type="number" step="0.01" inputmode="decimal" value="' + (p.price ?? '') + '"></label>' +
+    '<label class="field">Κατάστημα<input id="pf-shop" value="' + esc(p.shop) + '"></label></div>' +
+    '<label class="field">Σημειώσεις<textarea id="pf-notes" rows="2">' + esc(p.notes) + '</textarea></label>' +
+    '<div class="btn-row"><button class="btn primary" id="pf-save">Αποθήκευση</button>' +
+    (isNew ? '' : '<button class="btn" id="pf-del">🗑 Διαγραφή</button>') +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('pf-save').addEventListener('click', () => {
+    const name = document.getElementById('pf-name').value.trim();
+    if (!name) { alert('Δώσε όνομα.'); return; }
+    Object.assign(p, { name, partNo: document.getElementById('pf-no').value.trim(), brand: document.getElementById('pf-brand').value.trim(),
+      price: parseNum(document.getElementById('pf-price').value), shop: document.getElementById('pf-shop').value.trim(),
+      notes: document.getElementById('pf-notes').value.trim() });
+    if (isNew) { p.id = uid(); v.parts.push(p); }
+    saveState(); closeModal(); render();
+  });
+  const del = document.getElementById('pf-del');
+  if (del) del.addEventListener('click', () => {
+    if (!confirm('Διαγραφή «' + p.name + '»;')) return;
+    v.parts = v.parts.filter((x) => x.id !== p.id); saveState(); closeModal(); render();
+  });
+}
+function openSpecForm(v, sp) {
+  const isNew = !sp; sp = sp || { item: '', value: '', source: '', notes: '' };
+  openModal('<h2>' + (isNew ? 'Νέα ροπή / ποσότητα' : 'Ροπή / ποσότητα') + '</h2>' +
+    '<label class="field">Εξάρτημα / υγρό<input id="sf-item" value="' + esc(sp.item) + '"></label>' +
+    '<label class="field">Τιμή (π.χ. 38 Nm ή 4,2 L)<input id="sf-value" value="' + esc(sp.value) + '"></label>' +
+    '<label class="field">Πηγή (manual, σελίδα)<input id="sf-source" value="' + esc(sp.source) + '"></label>' +
+    '<label class="field">Σημειώσεις (π.χ. νέα ροδέλα, 2 φάσεις)<textarea id="sf-notes" rows="2">' + esc(sp.notes) + '</textarea></label>' +
+    '<div class="btn-row"><button class="btn primary" id="sf-save">Αποθήκευση</button>' +
+    (isNew ? '' : '<button class="btn" id="sf-del">🗑 Διαγραφή</button>') +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('sf-save').addEventListener('click', () => {
+    const item = document.getElementById('sf-item').value.trim();
+    if (!item) { alert('Δώσε όνομα.'); return; }
+    Object.assign(sp, { item, value: document.getElementById('sf-value').value.trim(),
+      source: document.getElementById('sf-source').value.trim(), notes: document.getElementById('sf-notes').value.trim() });
+    if (isNew) { sp.id = uid(); v.specs.push(sp); }
+    saveState(); closeModal(); render();
+  });
+  const del = document.getElementById('sf-del');
+  if (del) del.addEventListener('click', () => {
+    if (!confirm('Διαγραφή «' + sp.item + '»;')) return;
+    v.specs = v.specs.filter((x) => x.id !== sp.id); saveState(); closeModal(); render();
+  });
+}
+
 /* ---------- Εύρεση ανταλλακτικού ---------- */
 function partSearchLinks(v, part) {
   const vin = cleanVin(v.vin);
@@ -1356,4 +1554,5 @@ if ('serviceWorker' in navigator) {
 }
 
 render();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 setTimeout(maybeAutoDownload, 2500);
