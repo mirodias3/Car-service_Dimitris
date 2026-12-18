@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '13 · 18/12/2026';
+const APP_VERSION = '14 · 19/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -316,6 +316,7 @@ function dueText(vehicle, task, st) {
 
 
 let expandedTaskId = null;
+let expandedKey = null;
 function shortDue(st) {
   if (!st.last) return 'χωρίς ιστορικό';
   if (st.status === 'inspect') return 'ώρα για έλεγχο';
@@ -509,15 +510,19 @@ function renderVehicleDetail(v) {
   html += '<div class="card"><h3>📋 Ιστορικό παρεμβάσεων</h3>';
   if (!hist.length) html += '<p class="empty">Καμία καταχώρηση ακόμη. Πρόσθεσε την πρώτη ή εισήγαγε από Joplin.</p>';
   hist.forEach((h) => {
-    html += '<div class="history-item"><div class="history-head">' +
-      '<span class="history-title">' + esc(h.taskName || 'Εργασία') + '</span>' +
-      '<span>' + (h.cost != null ? '<b>' + fmtMoney(h.cost) + '</b>' : '') +
-      ' <button class="mini-btn" data-histmenu="' + h.id + '">⋯</button></span></div>' +
-      '<div class="history-meta">' + fmtDate(h.date) + (h.km != null ? ' · ' + fmtKm(h.km) : '') +
-      (h.parts ? '<br>🔩 ' + esc(h.parts) : '') +
-      (h.notes ? '<br>📝 ' + esc(h.notes) : '') + '</div>' +
-      (h.photoIds && h.photoIds.length ? '<div class="thumbs" data-thumbs="' + h.id + '"></div>' : '') +
-      '</div>';
+    const open = expandedKey === 'h:' + h.id;
+    html += '<div class="task-line' + (open ? ' open' : '') + '" data-xpand="h:' + h.id + '">' +
+      '<span class="task-line-name">' + esc(h.taskName || 'Εργασία') + '</span>' +
+      '<span class="task-line-due">' + fmtDate(h.date) + (h.cost != null ? ' · ' + fmtMoney(h.cost) : '') + '</span>' +
+      '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
+    if (open) {
+      html += '<div class="task-detail"><div class="task-meta">' + fmtDate(h.date) + (h.km != null ? ' · ' + fmtKm(h.km) : '') +
+        (h.cost != null ? ' · <b>' + fmtMoney(h.cost) + '</b>' : '') +
+        (h.parts ? '<br>🔩 ' + esc(h.parts) : '') +
+        (h.notes ? '<br>📝 ' + esc(h.notes) : '') + '</div>' +
+        (h.photoIds && h.photoIds.length ? '<div class="thumbs" data-thumbs="' + h.id + '"></div>' : '') +
+        '<div class="btn-row"><button class="btn small" data-histmenu="' + h.id + '">⋯ Επιλογές καταχώρησης</button></div></div>';
+    }
   });
   html += '</div>';
   el.innerHTML = html;
@@ -1405,12 +1410,19 @@ function renderPartsSpecs(v) {
   let h = '<div class="card"><h3>📖 Manual</h3>';
   if (!v.manuals.length) h += '<p class="empty">Κανένα manual ακόμη. Πρόσθεσε σύνδεσμο προς το επίσημο manual του οχήματος.</p>';
   v.manuals.forEach((m) => {
-    h += '<div class="task-row"><div class="task-main"><div class="task-name">' + esc(m.name) + '</div>' +
-      '<div class="task-meta">' + (m.local ? '📱 Τοπικό αρχείο στο κινητό' : '🌐 Σύνδεσμος') + (m.notes ? ' · 📝 ' + esc(m.notes) : '') + '</div></div>' +
-      (m.local
-        ? '<button class="mini-btn" data-mlocal="' + m.id + '" title="Άνοιγμα τοπικού αρχείου">📖</button>'
-        : '<a class="mini-btn" href="' + esc(m.url) + '" target="_blank" rel="noopener" title="Άνοιγμα manual">📖</a>') +
-      '<button class="mini-btn" data-medit="' + m.id + '" title="Επεξεργασία">✏️</button></div>';
+    const open = expandedKey === 'm:' + m.id;
+    h += '<div class="task-line' + (open ? ' open' : '') + '" data-xpand="m:' + m.id + '">' +
+      '<span class="task-line-name">' + esc(m.name) + '</span>' +
+      '<span class="task-line-due">' + (m.local ? '📱 τοπικό' : '🌐 σύνδεσμος') + '</span>' +
+      '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
+    if (open) {
+      h += '<div class="task-detail"><div class="task-meta">' + (m.local ? '📱 Τοπικό αρχείο στο κινητό' : '🌐 Σύνδεσμος') + (m.notes ? '<br>📝 ' + esc(m.notes) : '') + '</div>' +
+        '<div class="btn-row">' +
+        (m.local
+          ? '<button class="btn small primary" data-mlocal="' + m.id + '">📖 Άνοιγμα</button>'
+          : '<a class="btn small primary" href="' + esc(m.url) + '" target="_blank" rel="noopener">📖 Άνοιγμα</a>') +
+        '<button class="btn small" data-medit="' + m.id + '">✏️ Επεξεργασία</button></div></div>';
+    }
   });
   h += '<div class="btn-row"><button class="btn small primary" id="vd-madd">＋ Manual</button></div>' +
     '<p class="task-meta">Το manual ανοίγει σε νέα καρτέλα. Για PDF μπορείς να βάλεις σύνδεσμο με σελίδα, π.χ. …/manual.pdf#page=251.</p></div>';
@@ -1418,11 +1430,19 @@ function renderPartsSpecs(v) {
   if (!v.parts.length) h += '<p class="empty">Καμία γραμμή ακόμη.</p>';
   v.parts.forEach((p) => {
     const meta = [p.partNo && ('Κωδ. ' + p.partNo), p.brand, p.price != null ? fmtMoney(p.price) : '', p.shop].filter(Boolean).map(esc).join(' · ');
-    h += '<div class="task-row"><div class="task-main"><div class="task-name">' + esc(p.name) + '</div>' +
-      (meta ? '<div class="task-meta">' + meta + '</div>' : '') +
-      (p.notes ? '<div class="task-meta">📝 ' + esc(p.notes) + '</div>' : '') + '</div>' +
-      '<button class="mini-btn" data-psearch="' + p.id + '" title="Εύρεση">🔎</button>' +
-      '<button class="mini-btn" data-pedit="' + p.id + '" title="Επεξεργασία">✏️</button></div>';
+    const open = expandedKey === 'p:' + p.id;
+    const right = p.partNo ? esc(p.partNo) : (p.price != null ? fmtMoney(p.price) : '');
+    h += '<div class="task-line' + (open ? ' open' : '') + '" data-xpand="p:' + p.id + '">' +
+      '<span class="task-line-name">' + esc(p.name) + '</span>' +
+      (right ? '<span class="task-line-due">' + right + '</span>' : '') +
+      '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
+    if (open) {
+      h += '<div class="task-detail">' +
+        (meta ? '<div class="task-meta">' + meta + '</div>' : '<div class="task-meta">Χωρίς κωδικό/τιμή ακόμη.</div>') +
+        (p.notes ? '<div class="task-meta">📝 ' + esc(p.notes) + '</div>' : '') +
+        '<div class="btn-row"><button class="btn small" data-psearch="' + p.id + '">🔎 Εύρεση</button>' +
+        '<button class="btn small" data-pedit="' + p.id + '">✏️ Επεξεργασία</button></div></div>';
+    }
   });
   h += '<div class="btn-row"><button class="btn small primary" id="vd-padd">＋ Ανταλλακτικό</button>' +
     '<button class="btn small" id="vd-pfromtasks">Γραμμές από το πρόγραμμα service</button></div></div>';
@@ -1430,12 +1450,20 @@ function renderPartsSpecs(v) {
   h += '<div class="card"><h3>🔧 Ροπές και ποσότητες</h3>';
   if (!v.specs.length) h += '<p class="empty">Καμία γραμμή ακόμη.</p>';
   v.specs.forEach((sp) => {
-    h += '<div class="task-row"><div class="task-main"><div class="task-name">' + esc(sp.item) + ': ' +
-      (sp.value ? '<b>' + esc(sp.value) + '</b>' : '<span class="task-meta">— συμπλήρωσε από το manual</span>') + '</div>' +
-      (sp.source ? '<div class="task-meta">Πηγή: ' + esc(sp.source) + '</div>' : '') +
-      (sp.notes ? '<div class="task-meta">📝 ' + esc(sp.notes) + '</div>' : '') + '</div>' +
-      (sp.link ? '<a class="mini-btn" href="' + esc(sp.link) + '" target="_blank" rel="noopener" title="Δες το στο manual">📖</a>' : '') +
-      '<button class="mini-btn" data-sedit="' + sp.id + '" title="Επεξεργασία">✏️</button></div>';
+    const open = expandedKey === 's:' + sp.id;
+    h += '<div class="task-line' + (open ? ' open' : '') + '" data-xpand="s:' + sp.id + '">' +
+      '<span class="task-line-name">' + esc(sp.item) + '</span>' +
+      '<span class="task-line-due">' + (sp.value ? '<b>' + esc(sp.value) + '</b>' : '—') + '</span>' +
+      '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
+    if (open) {
+      h += '<div class="task-detail">' +
+        (sp.value ? '<div class="task-meta"><b>' + esc(sp.value) + '</b></div>' : '<div class="task-meta">— συμπλήρωσε από το manual</div>') +
+        (sp.source ? '<div class="task-meta">Πηγή: ' + esc(sp.source) + '</div>' : '') +
+        (sp.notes ? '<div class="task-meta">📝 ' + esc(sp.notes) + '</div>' : '') +
+        '<div class="btn-row">' +
+        (sp.link ? '<a class="btn small primary" href="' + esc(sp.link) + '" target="_blank" rel="noopener">📖 Δες το στο manual</a>' : '') +
+        '<button class="btn small" data-sedit="' + sp.id + '">✏️ Επεξεργασία</button></div></div>';
+    }
   });
   h += '<div class="btn-row"><button class="btn small primary" id="vd-sadd">＋ Ροπή / ποσότητα</button>' +
     '<button class="btn small" id="vd-sfromtpl">Κενές γραμμές-πρότυπο</button></div>' +
@@ -1466,6 +1494,11 @@ function bindPartsSpecs(el, v) {
   document.getElementById('vd-madd').addEventListener('click', () => openManualForm(v, null));
   on('[data-medit]', (b) => openManualForm(v, v.manuals.find((x) => x.id === b.getAttribute('data-medit'))));
   on('[data-mlocal]', (b) => openLocalManual(v.manuals.find((x) => x.id === b.getAttribute('data-mlocal'))));
+  on('[data-xpand]', (b) => {
+    const key = b.getAttribute('data-xpand');
+    expandedKey = expandedKey === key ? null : key;
+    render();
+  });
 }
 
 /* Τοπικά manual: το αρχείο μένει στον φάκελο του κινητού, η εφαρμογή κρατά μόνο αναφορά */
