@@ -109,3 +109,8 @@ a{color:var(--blue)}
 .small-tick{width:30px;height:30px;font-size:14px;flex:none}
 .task-detail{padding:2px 6px 12px 24px;border-top:1px dashed #e3e8ef}
 .task-detail .btn-row{margin-top:8px}
+.notes-card{border:2px solid var(--amber)}
+.note-line{background:rgba(245,158,11,.08)}
+.note-dot{flex:none;font-size:15px}
+.check-field{display:flex;gap:8px;align-items:flex-start}
+.check-field input{margin-top:3px;width:18px;height:18px;flex:none}

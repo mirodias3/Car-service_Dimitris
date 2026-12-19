@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '14 · 19/12/2026';
+const APP_VERSION = '15 · 19/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -221,6 +221,13 @@ function avgKmPerMonth(vehicle) {
 }
 
 /* Επιστρέφει {status:'ok'|'soon'|'overdue'|'unknown', last, dueDate, dueKm, remKm, remDays, estDate, sortKey} */
+function isNoteTask(t) {
+  return t.note === true || (t.source || '').indexOf('Σημείωσή σου') === 0;
+}
+function noteText(t) {
+  return (t.source || '').replace(/^Σημείωσή σου \(Microsoft To Do, 19\/12\/2026\)\.\s*/, '');
+}
+
 function taskStatus(vehicle, task) {
   const last = lastEntryForTask(vehicle.id, task);
   if (!last) return { status: 'unknown', last: null, sortKey: 3 };
@@ -395,6 +402,7 @@ function renderHome() {
     const overdueCount = rows.filter((r) => r.st.status === 'overdue').length;
     const soonCount = rows.filter((r) => r.st.status === 'soon').length;
     const inspectCount = rows.filter((r) => r.st.status === 'inspect').length;
+    const noteCount = v.tasks.filter(isNoteTask).length;
     const nextRow = rows.find((r) => r.st.status === 'overdue' || r.st.status === 'soon' || r.st.status === 'inspect');
     const card = document.createElement('div');
     card.className = 'vehicle-card picker-card';
@@ -403,10 +411,11 @@ function renderHome() {
       '<div class="picker-main"><h2>🚗 ' + esc(v.name) + '</h2>' +
       '<div class="vehicle-sub">' + esc([v.model, v.year, v.plate].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="vehicle-sub">' +
+        (noteCount ? '<b style="color:var(--amber)">⚠️ ' + noteCount + ' παρατηρήσεις</b> ' : '') +
         (overdueCount ? '<b style="color:var(--red)">' + overdueCount + ' εκπρόθεσμες</b> ' : '') +
         (soonCount ? '<b style="color:var(--amber)">' + soonCount + ' πλησιάζουν</b> ' : '') +
         (inspectCount ? '<b style="color:var(--amber)">🔍 ' + inspectCount + ' για έλεγχο</b>' : '') +
-        (!overdueCount && !soonCount && !inspectCount ? 'Όλα εντάξει ✓' : '') +
+        (!noteCount && !overdueCount && !soonCount && !inspectCount ? 'Όλα εντάξει ✓' : '') +
       '</div>' +
       (nextRow ? '<div class="vehicle-sub">Επόμενη δουλειά: <b>' + esc(nextRow.t.name) + '</b></div>' : '') +
       '</div>' +
@@ -468,7 +477,31 @@ function renderVehicleDetail(v) {
     '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
     '</div></div>';
 
-  const taskRows = v.tasks.map((t) => ({ t, st: taskStatus(v, t) }))
+  const noteTasks = v.tasks.filter(isNoteTask);
+  if (noteTasks.length) {
+    html += '<div class="card notes-card"><h3>⚠️ Παρατηρήσεις — να ελεγχθούν / να ρωτήσω τον μηχανικό (' + noteTasks.length + ')</h3>';
+    noteTasks.forEach((t) => {
+      const open = expandedTaskId === t.id;
+      html += '<div class="task-line note-line' + (open ? ' open' : '') + '" data-expand="' + t.id + '">' +
+        '<span class="note-dot">⚠️</span>' +
+        '<span class="task-line-name">' + esc(t.name) + '</span>' +
+        '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε / ελέγχθηκε">✓</button>' +
+        '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
+      if (open) {
+        html += '<div class="task-detail">' +
+          (noteText(t) ? '<div class="task-meta">📝 ' + esc(noteText(t)) + '</div>' : '') +
+          '<div class="btn-row">' +
+          '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε / ελέγχθηκε</button>' +
+          '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
+          ((v.manuals && v.manuals.length) ? '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' : '') +
+          '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
+          '</div></div>';
+      }
+    });
+    html += '<div class="btn-row"><button class="btn small" id="vd-addnote">＋ Νέα παρατήρηση</button></div></div>';
+  }
+
+  const taskRows = v.tasks.filter((t) => !isNoteTask(t)).map((t) => ({ t, st: taskStatus(v, t) }))
     .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
   html += '<div class="card"><h3>🧰 Δουλειές service</h3>';
   taskRows.forEach(({ t, st }) => {
@@ -534,6 +567,8 @@ function renderVehicleDetail(v) {
   document.getElementById('vd-addhist').addEventListener('click', () => openHistoryForm(v.id));
   document.getElementById('vd-edit').addEventListener('click', () => openVehicleForm(v));
   document.getElementById('vd-tasks').addEventListener('click', () => openTasksEditor(v));
+  const addNoteBtn = document.getElementById('vd-addnote');
+  if (addNoteBtn) addNoteBtn.addEventListener('click', () => openTaskEdit(v, null, true));
   el.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-tick').split('|')[1];
     openDoneForm(v, v.tasks.find((t) => t.id === tid));
@@ -848,11 +883,13 @@ function openTaskMenu(v, task) {
   });
 }
 
-function openTaskEdit(v, task) {
+function openTaskEdit(v, task, asNote) {
   const isNew = !task;
   task = task || { name: '', km: null, months: null };
-  openModal('<h2>' + (isNew ? 'Νέα εργασία service' : 'Επεξεργασία εργασίας') + '</h2>' +
+  const noteChecked = asNote || isNoteTask(task);
+  openModal('<h2>' + (isNew ? (asNote ? 'Νέα παρατήρηση' : 'Νέα εργασία service') : 'Επεξεργασία εργασίας') + '</h2>' +
     '<label class="field">Όνομα<input id="te-name" value="' + esc(task.name) + '"></label>' +
+    '<label class="field check-field"><input type="checkbox" id="te-note"' + (noteChecked ? ' checked' : '') + '> ⚠️ Παρατήρηση για έλεγχο / να ρωτήσω τον μηχανικό (φαίνεται πάνω-πάνω, εκτός προγράμματος service)</label>' +
     '<div class="field-row"><label class="field">Κάθε (χλμ)<input id="te-km" type="number" inputmode="numeric" value="' + (task.km ?? '') + '" placeholder="κενό = χωρίς όριο χλμ"></label>' +
     '<label class="field">Κάθε (μήνες)<input id="te-months" type="number" inputmode="numeric" value="' + (task.months ?? '') + '" placeholder="κενό = χωρίς όριο χρόνου"></label></div>' +
     '<p class="task-meta">Η εργασία λήγει όποιο όριο έρθει πρώτο. Παράδειγμα: λάδια 7500 χλμ / 12 μήνες.</p>' +
@@ -870,8 +907,9 @@ function openTaskEdit(v, task) {
     const ikm = parseNum(document.getElementById('te-ikm').value);
     const imo = parseNum(document.getElementById('te-imo').value);
     const src = document.getElementById('te-source').value.trim();
-    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; }
+    const isNote = document.getElementById('te-note').checked;
+    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, snoozeDate: null, snoozeKm: null });
+    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.note = isNote; }
     saveState(); closeModal(); render();
   });
 }
@@ -880,7 +918,7 @@ function openTasksEditor(v) {
   let html = '<h2>🛠 Πρόγραμμα service — ' + esc(v.name) + '</h2>' +
     '<table><tr><th>Εργασία</th><th>Χλμ</th><th>Μήνες</th><th></th></tr>';
   v.tasks.forEach((t) => {
-    html += '<tr><td>' + esc(t.name) + '</td><td>' + (t.km != null ? fmtKm(t.km) : '—') + '</td><td>' +
+    html += '<tr><td>' + (isNoteTask(t) ? '⚠️ ' : '') + esc(t.name) + '</td><td>' + (t.km != null ? fmtKm(t.km) : '—') + '</td><td>' +
       (t.months != null ? t.months : '—') + '</td>' +
       '<td><button class="btn small" data-te="' + t.id + '">✏️</button></td></tr>';
   });
