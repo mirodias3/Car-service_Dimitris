@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '15 · 19/12/2026';
+const APP_VERSION = '16 · 19/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -488,10 +488,16 @@ function renderVehicleDetail(v) {
         '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε / ελέγχθηκε">✓</button>' +
         '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
       if (open) {
+        const comments = t.comments || [];
         html += '<div class="task-detail">' +
           (noteText(t) ? '<div class="task-meta">📝 ' + esc(noteText(t)) + '</div>' : '') +
+          comments.map((c, ci) =>
+            '<div class="task-meta comment-line">💬 <b>' + fmtDate(c.date) + '</b> ' + esc(c.text) +
+            ' <button class="btn small danger" data-delcomment="' + v.id + '|' + t.id + '|' + ci + '" title="Διαγραφή σχολίου">✕</button></div>').join('') +
           '<div class="btn-row">' +
           '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε / ελέγχθηκε</button>' +
+          '<button class="btn small" data-noteedit="' + v.id + '|' + t.id + '">✏️ Επεξεργασία</button>' +
+          '<button class="btn small" data-addcomment="' + v.id + '|' + t.id + '">💬 Σχόλιο</button>' +
           '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
           ((v.manuals && v.manuals.length) ? '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' : '') +
           '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
@@ -569,6 +575,22 @@ function renderVehicleDetail(v) {
   document.getElementById('vd-tasks').addEventListener('click', () => openTasksEditor(v));
   const addNoteBtn = document.getElementById('vd-addnote');
   if (addNoteBtn) addNoteBtn.addEventListener('click', () => openTaskEdit(v, null, true));
+  el.querySelectorAll('[data-noteedit]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-noteedit').split('|')[1];
+    openTaskEdit(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-addcomment]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-addcomment').split('|')[1];
+    openCommentForm(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-delcomment]').forEach((b) => b.addEventListener('click', () => {
+    const parts = b.getAttribute('data-delcomment').split('|');
+    const task = v.tasks.find((t) => t.id === parts[1]);
+    if (!task || !task.comments) return;
+    if (!confirm('Διαγραφή αυτού του σχολίου;')) return;
+    task.comments.splice(parseInt(parts[2], 10), 1);
+    saveState(); render();
+  }));
   el.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-tick').split('|')[1];
     openDoneForm(v, v.tasks.find((t) => t.id === tid));
@@ -883,6 +905,20 @@ function openTaskMenu(v, task) {
   });
 }
 
+function openCommentForm(v, task) {
+  openModal('<h2>💬 Σχόλιο — ' + esc(task.name) + '</h2>' +
+    '<label class="field">Σχόλιο<textarea id="cf-text" rows="3" placeholder="π.χ. Ο μηχανικός είπε να το δούμε στο επόμενο service"></textarea></label>' +
+    '<div class="btn-row"><button class="btn primary" id="cf-save">Αποθήκευση</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('cf-save').addEventListener('click', () => {
+    const text = document.getElementById('cf-text').value.trim();
+    if (!text) { alert('Γράψε ένα σχόλιο.'); return; }
+    task.comments = task.comments || [];
+    task.comments.push({ date: todayISO(), text });
+    saveState(); closeModal(); render();
+  });
+}
+
 function openTaskEdit(v, task, asNote) {
   const isNew = !task;
   task = task || { name: '', km: null, months: null };
@@ -896,7 +932,7 @@ function openTaskEdit(v, task, asNote) {
     '<div class="field-row"><label class="field">Έλεγχος κάθε (χλμ)<input id="te-ikm" type="number" inputmode="numeric" value="' + (task.inspectKm ?? '') + '" placeholder="κενό = προεπιλογή"></label>' +
     '<label class="field">Έλεγχος κάθε (μήνες)<input id="te-imo" type="number" inputmode="numeric" value="' + (task.inspectMonths ?? '') + '" placeholder="κενό = προεπιλογή"></label></div>' +
     '<p class="task-meta">Για δουλειές που κρίνονται με οπτικό έλεγχο (τακάκια, ελαστικά κ.λπ.): κάθε πότε να ξαναελέγχεται αν δεν χρειάζεται αλλαγή.</p>' +
-    '<label class="field">Πηγή διαστήματος (κατασκευαστής/πρακτική)<textarea id="te-source" rows="2">' + esc(task.source || '') + '</textarea></label>' +
+    '<label class="field">Πηγή διαστήματος ή σχόλια παρατήρησης<textarea id="te-source" rows="2">' + esc(task.source || '') + '</textarea></label>' +
     '<div class="btn-row"><button class="btn primary" id="te-save">Αποθήκευση</button>' +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
   document.getElementById('te-save').addEventListener('click', () => {

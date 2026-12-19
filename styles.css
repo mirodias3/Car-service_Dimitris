@@ -114,3 +114,5 @@ a{color:var(--blue)}
 .note-dot{flex:none;font-size:15px}
 .check-field{display:flex;gap:8px;align-items:flex-start}
 .check-field input{margin-top:3px;width:18px;height:18px;flex:none}
+.comment-line{margin-top:4px}
+.comment-line .btn{padding:0 6px}
