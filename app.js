@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '16 · 19/12/2026';
+const APP_VERSION = '17 · 19/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -477,7 +477,8 @@ function renderVehicleDetail(v) {
     '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
     '</div></div>';
 
-  const noteTasks = v.tasks.filter(isNoteTask);
+  const noteTasks = v.tasks.filter(isNoteTask)
+    .sort((a, b) => (a.noteOrder ?? 0) - (b.noteOrder ?? 0));
   if (noteTasks.length) {
     html += '<div class="card notes-card"><h3>⚠️ Παρατηρήσεις — να ελεγχθούν / να ρωτήσω τον μηχανικό (' + noteTasks.length + ')</h3>';
     noteTasks.forEach((t) => {
@@ -498,6 +499,8 @@ function renderVehicleDetail(v) {
           '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε / ελέγχθηκε</button>' +
           '<button class="btn small" data-noteedit="' + v.id + '|' + t.id + '">✏️ Επεξεργασία</button>' +
           '<button class="btn small" data-addcomment="' + v.id + '|' + t.id + '">💬 Σχόλιο</button>' +
+          '<button class="btn small" data-noteup="' + v.id + '|' + t.id + '">⬆ Πιο επείγον</button>' +
+          '<button class="btn small" data-notedown="' + v.id + '|' + t.id + '">⬇ Λιγότερο επείγον</button>' +
           '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
           ((v.manuals && v.manuals.length) ? '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' : '') +
           '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
@@ -591,6 +594,21 @@ function renderVehicleDetail(v) {
     task.comments.splice(parseInt(parts[2], 10), 1);
     saveState(); render();
   }));
+  const moveNote = (tid, dir) => {
+    const notes = v.tasks.filter(isNoteTask).sort((a, b) => (a.noteOrder ?? 0) - (b.noteOrder ?? 0));
+    notes.forEach((n, i) => { if (n.noteOrder == null) n.noteOrder = i * 10; });
+    const idx = notes.findIndex((n) => n.id === tid);
+    const swap = idx + dir;
+    if (idx < 0 || swap < 0 || swap >= notes.length) return;
+    const tmp = notes[idx].noteOrder;
+    notes[idx].noteOrder = notes[swap].noteOrder;
+    notes[swap].noteOrder = tmp;
+    saveState(); render();
+  };
+  el.querySelectorAll('[data-noteup]').forEach((b) => b.addEventListener('click', () =>
+    moveNote(b.getAttribute('data-noteup').split('|')[1], -1)));
+  el.querySelectorAll('[data-notedown]').forEach((b) => b.addEventListener('click', () =>
+    moveNote(b.getAttribute('data-notedown').split('|')[1], 1)));
   el.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-tick').split('|')[1];
     openDoneForm(v, v.tasks.find((t) => t.id === tid));
@@ -944,8 +962,12 @@ function openTaskEdit(v, task, asNote) {
     const imo = parseNum(document.getElementById('te-imo').value);
     const src = document.getElementById('te-source').value.trim();
     const isNote = document.getElementById('te-note').checked;
-    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.note = isNote; }
+    const nextNoteOrder = () => {
+      const orders = v.tasks.filter(isNoteTask).map((n) => n.noteOrder ?? 0);
+      return (orders.length ? Math.max(...orders) : 0) + 10;
+    };
+    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, noteOrder: isNote ? nextNoteOrder() : null, snoozeDate: null, snoozeKm: null });
+    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
     saveState(); closeModal(); render();
   });
 }
