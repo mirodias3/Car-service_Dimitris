@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '17 · 19/12/2026';
+const APP_VERSION = '19 · 20/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -160,7 +160,9 @@ function fmtMoney(n) {
 }
 function addMonths(iso, months) {
   const d = new Date(iso + 'T00:00:00');
-  d.setMonth(d.getMonth() + months);
+  const day = d.getDate();
+  d.setDate(1); d.setMonth(d.getMonth() + months);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 function daysBetween(isoA, isoB) {
@@ -502,6 +504,7 @@ function renderVehicleDetail(v) {
           '<button class="btn small" data-noteup="' + v.id + '|' + t.id + '">⬆ Πιο επείγον</button>' +
           '<button class="btn small" data-notedown="' + v.id + '|' + t.id + '">⬇ Λιγότερο επείγον</button>' +
           '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
+          '<button class="btn small" data-msearch="' + v.id + '|' + t.id + '">📚 Ψάξε στα manual</button>' +
           ((v.manuals && v.manuals.length) ? '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' : '') +
           '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
           '</div></div>';
@@ -533,6 +536,7 @@ function renderVehicleDetail(v) {
         '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε τώρα</button>' +
         '<button class="btn small" data-inspect="' + v.id + '|' + t.id + '">🔍 Έλεγχος OK</button>' +
         '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
+        '<button class="btn small" data-msearch="' + v.id + '|' + t.id + '">📚 Ψάξε στα manual</button>' +
         ((v.manuals && v.manuals.length) ? '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' : '') +
         '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
         '</div></div>';
@@ -884,6 +888,7 @@ function openTaskMenu(v, task) {
     '<button class="btn primary" id="tm-done">✓ Έγινε τώρα</button>' +
     '<button class="btn" id="tm-inspect">🔍 Έλεγχος έγινε — OK, χωρίς αλλαγή</button>' +
     '<button class="btn" id="tm-parts">🔎 Εύρεση ανταλλακτικού</button>' +
+    '<button class="btn" data-msearch="' + v.id + '|' + task.id + '">📚 Ψάξε στα manual (όλες οι σελίδες)</button>' +
     ((v.manuals && v.manuals.length) ? '<button class="btn" id="tm-manual">📖 Manual — δες την επισκευή</button>' : '') +
     '<button class="btn" id="tm-snooze30">⏸ Αναβολή +30 ημέρες</button>' +
     '<button class="btn" id="tm-snooze500">⏸ Αναβολή +500 χλμ</button>' +
