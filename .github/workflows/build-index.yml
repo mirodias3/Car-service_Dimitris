@@ -1,0 +1,20 @@
+name: Ευρετήριο manual
+on:
+  push:
+    paths: ['manuals/*.pdf', 'tools/build_index.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: python3 tools/build_index.py
+      - name: Commit ευρετηρίου
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add manuals/search-index.json
+          git diff --cached --quiet || (git commit -m "Ενημέρωση ευρετηρίου manual" && git push)
