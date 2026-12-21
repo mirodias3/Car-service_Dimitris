@@ -167,7 +167,7 @@
     }));
   }
   async function openSearch(opts) {
-    opts = (opts && opts.query !== undefined) ? opts : {};
+    opts = (opts && typeof opts === 'object') ? opts : {};
     ensureOverlay();
     overlay.classList.remove('hidden'); document.body.classList.add('ms-open');
     scope = opts.scope || currentScopeDefault();
