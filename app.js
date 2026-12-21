@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '22 · 21/12/2026';
+const APP_VERSION = '23 · 21/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1342,12 +1342,56 @@ async function importBackup(file) {
   } catch (e) { alert('Το αρχείο δεν είναι έγκυρο αντίγραφο ασφαλείας.'); }
 }
 
+
+async function mergeBackup(file) {
+  try {
+    const payload = JSON.parse(await file.text());
+    if (!payload.state || !payload.state.vehicles) throw new Error('bad format');
+    if (!confirm('Η συγχώνευση θα προσθέσει/ενημερώσει οχήματα και εγγραφές από το αρχείο, χωρίς να διαγράψει τα υπάρχοντα. Συνέχεια;')) return;
+    const inc = payload.state;
+    let addedV = 0, updV = 0, addedH = 0;
+    const taskScore = (t) => ((t.comments || []).length * 10) + (t.lastDone ? 5 : 0) + (t.note ? 1 : 0);
+    inc.vehicles.forEach((iv) => {
+      const cur = state.vehicles.find((v) => v.id === iv.id);
+      if (!cur) { state.vehicles.push(iv); addedV++; return; }
+      updV++;
+      const byId = {};
+      (cur.tasks || []).forEach((t) => { byId[t.id] = t; });
+      (iv.tasks || []).forEach((t) => {
+        if (!byId[t.id]) { cur.tasks.push(t); byId[t.id] = t; }
+        else if (JSON.stringify(byId[t.id]) !== JSON.stringify(t) && taskScore(t) >= taskScore(byId[t.id])) {
+          const i = cur.tasks.indexOf(byId[t.id]); cur.tasks[i] = t; byId[t.id] = t;
+        }
+      });
+      ['parts', 'specs'].forEach((k) => {
+        const names = {};
+        (cur[k] || []).forEach((x) => { names[x.name] = x; });
+        (iv[k] || []).forEach((x) => { if (!names[x.name]) cur[k].push(x); else Object.assign(names[x.name], x); });
+      });
+      const manIds = {};
+      (cur.manuals || []).forEach((m) => { manIds[m.id] = 1; });
+      (iv.manuals || []).forEach((m) => { if (!manIds[m.id]) cur.manuals.push(m); });
+      if ((iv.odometer || 0) > (cur.odometer || 0)) cur.odometer = iv.odometer;
+      ['name', 'model', 'year', 'plate', 'vin', 'notes'].forEach((k) => { if (iv[k]) cur[k] = iv[k]; });
+    });
+    const hIds = {};
+    (state.history || []).forEach((h) => { hIds[h.id] = 1; });
+    (inc.history || []).forEach((h) => { if (!hIds[h.id]) { state.history.push(h); addedH++; } });
+    if (payload.photos) {
+      for (const pid of Object.keys(payload.photos)) await photoPut(pid, dataURLToBlob(payload.photos[pid]));
+    }
+    saveState(); render();
+    alert('Η συγχώνευση ολοκληρώθηκε: ' + addedV + ' νέα οχήματα, ' + updV + ' ενημερωμένα, ' + addedH + ' νέες εγγραφές ιστορικού.');
+  } catch (e) { alert('Το αρχείο δεν είναι έγκυρο αντίγραφο ασφαλείας.'); }
+}
+
 function openSettings() {
   openModal('<h2>⚙️ Ρυθμίσεις & δεδομένα</h2>' +
     '<p>Όλα τα δεδομένα μένουν <b>τοπικά</b> στη συσκευή σου (localStorage + IndexedDB). Κανένας λογαριασμός, κανένα cloud.</p>' +
     '<div class="btn-row">' +
     '<button class="btn primary" id="set-export">⬇️ Εξαγωγή αντιγράφου (JSON)</button>' +
-    '<button class="btn" id="set-import">⬆️ Επαναφορά από αντίγραφο</button>' +
+     '<button class="btn" id="set-import">⬆️ Επαναφορά από αντίγραφο</button>' +
+    '<button class="btn" id="set-merge">🔀 Συγχώνευση αντιγράφου</button>' +
     '<button class="btn" id="set-joplin">📥 Εισαγωγή από Joplin (.md)</button>' +
     '<button class="btn" id="set-demo">🧪 Δοκιμαστικά δεδομένα</button>' +
     '</div>' +
@@ -1368,6 +1412,7 @@ function openSettings() {
     '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
   document.getElementById('set-export').addEventListener('click', exportBackup);
   document.getElementById('set-import').addEventListener('click', () => document.getElementById('backup-input').click());
+  document.getElementById('set-merge').addEventListener('click', () => document.getElementById('merge-input').click());
   document.getElementById('set-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
   document.getElementById('set-demo').addEventListener('click', loadDemo);
   document.getElementById('set-update').addEventListener('click', forceUpdate);
@@ -1962,6 +2007,10 @@ document.getElementById('fr-demo').addEventListener('click', loadDemo);
 document.getElementById('joplin-input').addEventListener('change', (e) => { handleJoplinFiles(e.target.files); e.target.value = ''; });
 document.getElementById('backup-input').addEventListener('change', (e) => {
   if (e.target.files[0]) importBackup(e.target.files[0]);
+  e.target.value = '';
+});
+document.getElementById('merge-input').addEventListener('change', (e) => {
+  if (e.target.files[0]) mergeBackup(e.target.files[0]);
   e.target.value = '';
 });
 
