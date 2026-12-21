@@ -272,7 +272,16 @@
     const lib = await loadPdfjs();
     if (docCache.doc) { try { docCache.doc.destroy(); } catch (e) { /* ignore */ } }
     docCache = { file: null, doc: null };
-    const task = lib.getDocument({ url: file, rangeChunkSize: 131072, disableAutoFetch: true, disableStream: true });
+    let task;
+    let cachedData = null;
+    try {
+      if (window.caches) {
+        const hit = await caches.match(file, { ignoreSearch: true });
+        if (hit) cachedData = await hit.arrayBuffer();
+      }
+    } catch (e) { cachedData = null; }
+    if (cachedData) task = lib.getDocument({ data: cachedData });
+    else task = lib.getDocument({ url: file, rangeChunkSize: 131072, disableAutoFetch: true, disableStream: true });
     const doc = await task.promise;
     docCache = { file, doc };
     return doc;

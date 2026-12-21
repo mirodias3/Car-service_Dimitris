@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '20 · 21/12/2026';
+const APP_VERSION = '21 · 21/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1515,11 +1515,83 @@ function manualScopeFor(v) {
 function openVehicleManualSearch(v, query) {
   if (typeof openManualSearch === 'function') openManualSearch({ scope: manualScopeFor(v), query: query || undefined });
 }
+
+/* ===== Offline manual: λήψη PDF + ευρετηρίου στο κινητό (Cache API) ===== */
+const MANUALS_CACHE_NAME = 'car-manuals-v1';
+function offlineMeta() { try { return JSON.parse(localStorage.getItem('manualsOffline') || '{}'); } catch (e) { return {}; } }
+function setOfflineMeta(m) { try { localStorage.setItem('manualsOffline', JSON.stringify(m)); } catch (e) {} }
+function fmtMB(bytes) { return (bytes / 1048576).toFixed(bytes > 10485760 ? 0 : 1) + ' MB'; }
+async function fetchManualIndex() {
+  const r = await fetch('manuals/search-index.json');
+  if (!r.ok) throw new Error('Δεν βρέθηκε το ευρετήριο manual.');
+  return r.json();
+}
+async function downloadManualsOffline(v, statusEl, btn) {
+  const group = manualScopeFor(v);
+  if (group === 'all') { statusEl.textContent = 'Δεν υπάρχει manual για αυτό το όχημα στο ευρετήριο.'; return; }
+  if (!window.caches) { statusEl.textContent = 'Το κινητό δεν υποστηρίζει offline αποθήκευση εδώ.'; return; }
+  btn.disabled = true;
+  try {
+    statusEl.textContent = 'Λήψη ευρετηρίου…';
+    const idx = await fetchManualIndex();
+    const files = idx.manuals.filter((m) => m.group === group).map((m) => m.file);
+    if (!files.length) { statusEl.textContent = 'Δεν βρέθηκαν PDF για αυτό το όχημα.'; return; }
+    const cache = await caches.open(MANUALS_CACHE_NAME);
+    const idxResp = await fetch('manuals/search-index.json');
+    await cache.put('manuals/search-index.json', idxResp.clone());
+    let doneBytes = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      statusEl.textContent = 'Λήψη ' + (i + 1) + '/' + files.length + '… (' + fmtMB(doneBytes) + ')';
+      const resp = await fetch(f);
+      if (!resp.ok) throw new Error('Απέτυχε η λήψη: ' + f);
+      const toStore = resp.clone();
+      const buf = await resp.arrayBuffer();
+      doneBytes += buf.byteLength;
+      await cache.put(f, toStore);
+    }
+    const meta = offlineMeta();
+    meta[group] = { at: new Date().toISOString(), files: files, bytes: doneBytes, sig: idx.manuals.filter((m) => m.group === group).map((m) => m.id + ':' + m.pages.length).join(',') };
+    setOfflineMeta(meta);
+    statusEl.textContent = '✅ Offline έτοιμο: ' + files.length + ' αρχεία, ' + fmtMB(doneBytes) + '. Η αναζήτηση δουλεύει χωρίς σύνδεση.';
+  } catch (e) {
+    statusEl.textContent = '⚠️ ' + e.message + ' Δοκίμασε ξανά με σύνδεση (κατά προτίμηση Wi-Fi).';
+  } finally { btn.disabled = false; render(); }
+}
+async function deleteManualsOffline(v, statusEl) {
+  const group = manualScopeFor(v);
+  const meta = offlineMeta();
+  const files = (meta[group] && meta[group].files) || [];
+  try {
+    const cache = await caches.open(MANUALS_CACHE_NAME);
+    for (const f of files) await cache.delete(f);
+    delete meta[group]; setOfflineMeta(meta);
+    statusEl.textContent = 'Τα offline αρχεία διαγράφηκαν.';
+  } catch (e) { statusEl.textContent = '⚠️ ' + e.message; }
+  render();
+}
+async function checkManualUpdate(v, statusEl) {
+  const group = manualScopeFor(v);
+  const meta = offlineMeta();
+  if (!meta[group] || !navigator.onLine) return;
+  try {
+    const idx = await fetchManualIndex();
+    const sig = idx.manuals.filter((m) => m.group === group).map((m) => m.id + ':' + m.pages.length).join(',');
+    if (sig !== meta[group].sig) statusEl.textContent += ' Υπάρχει ενημέρωση manual — πάτα ξανά «Λήψη για offline».';
+  } catch (e) { /* σιωπηλά */ }
+}
+
 function renderPartsSpecs(v) {
   v.parts = v.parts || []; v.specs = v.specs || []; v.manuals = v.manuals || [];
   let h = '<div class="card"><h3>📖 Manual</h3>';
   h += '<div class="btn-row"><button class="btn primary" id="vd-msearch">📚 Αναζήτηση στο manual</button></div>' +
     '<p class="task-meta">Ψάχνει σε όλες τις σελίδες του manual αυτού του οχήματος και ανοίγει τη σελίδα μέσα στην εφαρμογή.</p>';
+  const offMeta = offlineMeta()[manualScopeFor(v)];
+  h += '<div class="task-meta" id="vd-offstatus">' + (offMeta
+    ? '✅ Offline: ' + offMeta.files.length + ' αρχεία (' + fmtMB(offMeta.bytes) + '), λήψη ' + offMeta.at.slice(0, 10) + '.'
+    : 'Χωρίς offline αντίγραφο — η αναζήτηση θέλει σύνδεση.') + '</div>' +
+    '<div class="btn-row"><button class="btn small" id="vd-offdl">⬇ Λήψη για offline</button>' +
+    (offMeta ? '<button class="btn small danger" id="vd-offdel">🗑 Διαγραφή offline</button>' : '') + '</div>';
   const localManuals = v.manuals.filter((m) => m.local);
   localManuals.forEach((m) => {
     const open = expandedKey === 'm:' + m.id;
@@ -1601,6 +1673,12 @@ function bindPartsSpecs(el, v) {
   on('[data-psearch]', (b) => openPartSearch(v, v.parts.find((p) => p.id === b.getAttribute('data-psearch')).name.toLowerCase()));
   document.getElementById('vd-madd').addEventListener('click', () => openManualForm(v, null));
   const msb = document.getElementById('vd-msearch'); if (msb) msb.addEventListener('click', () => openVehicleManualSearch(v));
+  const offStatus = document.getElementById('vd-offstatus');
+  const offDl = document.getElementById('vd-offdl');
+  if (offDl) offDl.addEventListener('click', () => downloadManualsOffline(v, offStatus, offDl));
+  const offDel = document.getElementById('vd-offdel');
+  if (offDel) offDel.addEventListener('click', () => deleteManualsOffline(v, offStatus));
+  if (offStatus) checkManualUpdate(v, offStatus);
   on('[data-medit]', (b) => openManualForm(v, v.manuals.find((x) => x.id === b.getAttribute('data-medit'))));
   on('[data-mlocal]', (b) => openLocalManual(v.manuals.find((x) => x.id === b.getAttribute('data-mlocal'))));
   on('[data-xpand]', (b) => {

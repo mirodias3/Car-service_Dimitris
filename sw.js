@@ -1,5 +1,6 @@
 'use strict';
-const CACHE = 'car-service-v20';
+const CACHE = 'car-service-v21';
+const MANUALS_CACHE = 'car-manuals-v1';
 const ASSETS = [
   './',
   'index.html',
@@ -20,16 +21,25 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE && k !== MANUALS_CACHE).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
 
 /* Network-first για κώδικα/σελίδα ώστε οι ενημερώσεις να φτάνουν πάντα· cache μόνο για offline */
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
-  /* Τα PDF είναι τεράστια και φορτώνονται τμηματικά (Range): δεν περνούν από το cache της εφαρμογής */
   const u = new URL(e.request.url);
+  if (u.origin === self.location.origin && /\/manuals\/.+\.(pdf|json)$/.test(u.pathname)) {
+    e.respondWith(
+      caches.open(MANUALS_CACHE).then((c) => c.match(e.request, { ignoreSearch: true })).then((hit) => {
+        if (hit) return hit;
+        return fetch(e.request);
+      })
+    );
+    return;
+  }
+  if (e.request.method !== 'GET') return;
+  /* Τα PDF εκτός manuals/ φορτώνονται τμηματικά (Range): δεν περνούν από το cache της εφαρμογής */
   if (/\.pdf$/i.test(u.pathname) || e.request.headers.has('range')) return;
   e.respondWith(
     fetch(e.request).then((resp) => {
