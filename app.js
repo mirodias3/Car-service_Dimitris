@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '21 · 21/12/2026';
+const APP_VERSION = '22 · 21/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1510,7 +1510,7 @@ function manualScopeFor(v) {
   if (t.includes('rav')) return 'RAV4';
   if (t.includes('celica')) return 'Celica';
   if (t.includes('alfa') || t.includes('147')) return 'Alfa 147';
-  return 'all';
+  return (v.name || 'all');
 }
 function openVehicleManualSearch(v, query) {
   if (typeof openManualSearch === 'function') openManualSearch({ scope: manualScopeFor(v), query: query || undefined });
@@ -1528,7 +1528,7 @@ async function fetchManualIndex() {
 }
 async function downloadManualsOffline(v, statusEl, btn) {
   const group = manualScopeFor(v);
-  if (group === 'all') { statusEl.textContent = 'Δεν υπάρχει manual για αυτό το όχημα στο ευρετήριο.'; return; }
+  if (['RAV4', 'Celica', 'Alfa 147'].indexOf(group) < 0) { statusEl.textContent = 'Τα προσωπικά manual είναι ήδη στη συσκευή — δεν χρειάζονται λήψη.'; return; }
   if (!window.caches) { statusEl.textContent = 'Το κινητό δεν υποστηρίζει offline αποθήκευση εδώ.'; return; }
   btn.disabled = true;
   try {
@@ -1581,6 +1581,78 @@ async function checkManualUpdate(v, statusEl) {
   } catch (e) { /* σιωπηλά */ }
 }
 
+
+/* ===== Προσωπικά manual: PDF από αρχεία του κινητού, τοπικό ευρετήριο (IndexedDB) ===== */
+function pmDb() {
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('carServiceManuals', 1);
+    rq.onupgradeneeded = () => { rq.result.createObjectStore('manuals', { keyPath: 'id' }); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function pmAll() {
+  const db = await pmDb();
+  return new Promise((res, rej) => {
+    const rq = db.transaction('manuals').objectStore('manuals').getAll();
+    rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error);
+  });
+}
+async function pmPut(rec) {
+  const db = await pmDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('manuals', 'readwrite');
+    tx.objectStore('manuals').put(rec);
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+  });
+}
+async function pmDelete(id) {
+  const db = await pmDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('manuals', 'readwrite');
+    tx.objectStore('manuals').delete(id);
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+  });
+}
+window.getPersonalManuals = async function () {
+  const all = await pmAll();
+  return all.map((m) => ({ id: 'pm-' + m.id, title: m.title, group: m.group, file: 'personal:' + m.id, pages: m.pages }));
+};
+window.getPersonalManualData = async function (id) {
+  const all = await pmAll();
+  const m = all.find((x) => x.id === id);
+  return m ? m.data : null;
+};
+async function addPersonalManual(v, file, statusEl) {
+  try {
+    statusEl.textContent = 'Ανάγνωση PDF…';
+    const buf = await file.arrayBuffer();
+    const pages = await window.extractPdfText(buf, (i, n) => { statusEl.textContent = 'Εξαγωγή κειμένου: σελίδα ' + i + '/' + n + '…'; });
+    const withText = pages.filter((t) => t.length >= 15).length;
+    const rec = { id: 'm' + Date.now().toString(36), vehicleId: v.id, group: manualScopeFor(v), title: file.name.replace(/\.pdf$/i, ''), pages: pages, data: buf, addedAt: new Date().toISOString() };
+    await pmPut(rec);
+    statusEl.textContent = '✅ Προστέθηκε: ' + rec.title + ' (' + pages.length + ' σελίδες, ' + withText + ' με κείμενο). Η αναζήτηση το περιλαμβάνει πλέον.';
+    render();
+  } catch (e) {
+    statusEl.textContent = '⚠️ Δεν διαβάστηκε το PDF: ' + e.message;
+  }
+}
+async function renderPersonalManuals(v) {
+  const el = document.getElementById('vd-pmlist');
+  if (!el) return;
+  try {
+    const all = (await pmAll()).filter((m) => m.vehicleId === v.id);
+    el.innerHTML = all.length ? all.map((m) =>
+      '<div class="spec-row"><span>📕 ' + esc(m.title) + ' <span class="task-meta">(' + m.pages.length + ' σελ.)</span></span>' +
+      '<button class="btn small danger" data-pmdel="' + m.id + '">🗑</button></div>').join('')
+      : '<div class="task-meta">Κανένα προσωπικό manual ακόμη.</div>';
+    el.querySelectorAll('[data-pmdel]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Διαγραφή αυτού του manual από τη συσκευή;')) return;
+      await pmDelete(b.getAttribute('data-pmdel')); render();
+    }));
+  } catch (e) { el.innerHTML = '<div class="task-meta">⚠️ ' + esc(e.message) + '</div>'; }
+}
+
 function renderPartsSpecs(v) {
   v.parts = v.parts || []; v.specs = v.specs || []; v.manuals = v.manuals || [];
   let h = '<div class="card"><h3>📖 Manual</h3>';
@@ -1592,6 +1664,11 @@ function renderPartsSpecs(v) {
     : 'Χωρίς offline αντίγραφο — η αναζήτηση θέλει σύνδεση.') + '</div>' +
     '<div class="btn-row"><button class="btn small" id="vd-offdl">⬇ Λήψη για offline</button>' +
     (offMeta ? '<button class="btn small danger" id="vd-offdel">🗑 Διαγραφή offline</button>' : '') + '</div>';
+  h += '<div class="specs-title">Προσωπικά manual (από αρχεία μου)</div>' +
+    '<div id="vd-pmlist"><div class="task-meta">Φόρτωση…</div></div>' +
+    '<div class="btn-row"><button class="btn small" id="vd-pmadd">＋ Manual από αρχείο (PDF)</button></div>' +
+    '<input type="file" id="vd-pmfile" accept="application/pdf" class="hidden">' +
+    '<p class="task-meta">Το PDF μένει στη συσκευή σου και ψάχνεται από την αναζήτηση manual. Αν είναι σκαναρισμένο χωρίς κείμενο, η αναζήτηση δεν θα βρίσκει λέξεις μέσα του.</p>';
   const localManuals = v.manuals.filter((m) => m.local);
   localManuals.forEach((m) => {
     const open = expandedKey === 'm:' + m.id;
@@ -1679,6 +1756,13 @@ function bindPartsSpecs(el, v) {
   const offDel = document.getElementById('vd-offdel');
   if (offDel) offDel.addEventListener('click', () => deleteManualsOffline(v, offStatus));
   if (offStatus) checkManualUpdate(v, offStatus);
+  renderPersonalManuals(v);
+  const pmAdd = document.getElementById('vd-pmadd');
+  const pmFile = document.getElementById('vd-pmfile');
+  if (pmAdd && pmFile) {
+    pmAdd.addEventListener('click', () => pmFile.click());
+    pmFile.addEventListener('change', () => { if (pmFile.files && pmFile.files[0]) addPersonalManual(v, pmFile.files[0], offStatus); });
+  }
   on('[data-medit]', (b) => openManualForm(v, v.manuals.find((x) => x.id === b.getAttribute('data-medit'))));
   on('[data-mlocal]', (b) => openLocalManual(v.manuals.find((x) => x.id === b.getAttribute('data-mlocal'))));
   on('[data-xpand]', (b) => {

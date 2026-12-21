@@ -48,11 +48,21 @@
 
   /* ---------- Ευρετήριο ---------- */
   let idx = null, idxPromise = null;
+  async function mergePersonal(idx) {
+    try {
+      if (typeof window.getPersonalManuals === 'function') {
+        const pm = await window.getPersonalManuals();
+        if (pm && pm.length) idx.manuals = idx.manuals.concat(pm);
+      }
+    } catch (e) { /* προσωπικά manual μη διαθέσιμα */ }
+    return idx;
+  }
   function loadIndex(onStatus) {
     if (idx) return Promise.resolve(idx);
     if (idxPromise) return idxPromise;
     onStatus && onStatus('Φόρτωση ευρετηρίου manual…');
     idxPromise = fetch(INDEX_URL).then((r) => { if (!r.ok) throw new Error('Δεν βρέθηκε το ' + INDEX_URL + ' (' + r.status + ')'); return r.json(); })
+      .then((j) => mergePersonal(j))
       .then((j) => {
         j.manuals.forEach((m) => { m.norm = m.pages.map(norm); });
         idx = j; return j;
@@ -275,7 +285,10 @@
     let task;
     let cachedData = null;
     try {
-      if (window.caches) {
+      if (file.indexOf('personal:') === 0 && typeof window.getPersonalManualData === 'function') {
+        cachedData = await window.getPersonalManualData(file.slice(9));
+      }
+      if (!cachedData && window.caches) {
         const hit = await caches.match(file, { ignoreSearch: true });
         if (hit) cachedData = await hit.arrayBuffer();
       }
@@ -363,5 +376,17 @@
     } catch (err) { openSearch(); }
   });
   window.openManualSearch = openSearch;
+  window.extractPdfText = async function (arrayBuffer, onProgress) {
+    const lib = await loadPdfjs();
+    const doc = await lib.getDocument({ data: arrayBuffer.slice(0) }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const tc = await page.getTextContent();
+      pages.push(tc.items.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim());
+      if (onProgress) onProgress(i, doc.numPages);
+    }
+    return pages;
+  };
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (viewer && !viewer.classList.contains('hidden')) closeViewer(); else closeSearch(); } });
 })();
