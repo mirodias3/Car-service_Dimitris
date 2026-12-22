@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '27 · 22/12/2026';
+const APP_VERSION = '28 · 22/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1783,6 +1783,7 @@ function renderPartsSpecs(v) {
         (sp.notes ? '<div class="task-meta">📝 ' + esc(sp.notes) + '</div>' : '') +
         '<div class="btn-row">' +
         (sp.link ? '<a class="btn small primary" href="' + esc(sp.link) + '" target="_blank" rel="noopener">📖 Δες το στο manual</a>' : '') +
+        '<button class="btn small" data-sbuy="' + sp.id + '">🛒 Αναζήτηση για αγορά</button>' +
         '<button class="btn small" data-sedit="' + sp.id + '">✏️ Επεξεργασία</button></div></div>';
     }
   });
@@ -1811,6 +1812,7 @@ function bindPartsSpecs(el, v) {
   });
   on('[data-pedit]', (b) => openPartForm(v, v.parts.find((p) => p.id === b.getAttribute('data-pedit'))));
   on('[data-sedit]', (b) => openSpecForm(v, v.specs.find((x) => x.id === b.getAttribute('data-sedit'))));
+  on('[data-sbuy]', (b) => { const sp = v.specs.find((x) => x.id === b.getAttribute('data-sbuy')); if (sp) openPartSearch(v, specBuyPrefill(sp)); });
   on('[data-psearch]', (b) => openPartSearch(v, v.parts.find((p) => p.id === b.getAttribute('data-psearch')).name.toLowerCase()));
   document.getElementById('vd-madd').addEventListener('click', () => openManualForm(v, null));
   const msb = document.getElementById('vd-msearch'); if (msb) msb.addEventListener('click', () => openVehicleManualSearch(v));
@@ -1958,12 +1960,30 @@ function openSpecForm(v, sp) {
 }
 
 /* ---------- Εύρεση ανταλλακτικού ---------- */
+// Κωδικός ανταλλακτικού από την τιμή ροπής/ποσότητας (π.χ. «NGK BKR6EKPA»), αλλιώς το όνομα γραμμής.
+function specBuyPrefill(sp) {
+  const brands = ['NGK', 'Denso', 'Bosch', 'Champion', 'Beru', 'Mann', 'Mahle', 'Febi', 'SKF', 'INA', 'Gates', 'Dayco', 'Valeo', 'Sachs', 'Bilstein', 'KYB', 'Monroe', 'Brembo', 'ATE', 'Textar', 'Ferodo', 'TRW', 'Lemförder', 'Delphi', 'Magneti', 'Marelli', 'Selenia', 'Tutela', 'Paraflu', 'Castrol', 'Mobil', 'Shell', 'Total', 'Elf', 'Motul', 'Liqui'];
+  const tokens = String(sp.value || '').split(/[\s,;+]+/).filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i].replace(/[()]/g, '');
+    if (t.length < 4) continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(t)) continue;
+    if (!/[A-Za-z]/.test(t) || !/[0-9]/.test(t)) continue;
+    if (/^\d+W-\d+$/i.test(t)) continue; // ιξώδες λαδιού, όχι κωδικός
+    const prev = i > 0 ? tokens[i - 1].replace(/[()]/g, '') : '';
+    const brand = brands.find((b) => b.toLowerCase() === prev.toLowerCase());
+    return brand ? brand + ' ' + t : t;
+  }
+  return String(sp.item || '').replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+}
 function partSearchLinks(v, part) {
   const vin = cleanVin(v.vin);
   const make = (decodeVin(vin) || {}).make || '';
   const carDesc = [make, v.model, v.year].filter(Boolean).join(' ');
   const q = (s) => encodeURIComponent(s);
   const links = [];
+  links.push({ label: '🛒 Skroutz', url: 'https://www.skroutz.gr/search?keyphrase=' + q(part) });
+  links.push({ label: '🛒 Google Shopping', url: 'https://www.google.com/search?tbm=shop&q=' + q(part) });
   if (vin) links.push({ label: '🔎 Google: VIN + ανταλλακτικό', url: 'https://www.google.com/search?q=' + q(vin + ' ' + part) });
   links.push({ label: '🔎 Google: μοντέλο + ανταλλακτικό', url: 'https://www.google.com/search?q=' + q(carDesc + ' ' + part + ' ανταλλακτικό') });
   links.push({ label: '🚗 car.gr ανταλλακτικά', url: 'https://www.car.gr/parts/?q=' + q(part + ' ' + carDesc) });
