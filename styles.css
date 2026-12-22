@@ -145,3 +145,10 @@ a{color:var(--blue)}
 #pv-hl{position:absolute;left:0;top:0;pointer-events:none}
 #pv-hl i{position:absolute;background:rgba(255,213,0,.45);border-radius:2px;mix-blend-mode:multiply}
 #pv-msg{color:#fff;padding:10px}
+
+/* Πολλαπλή επιλογή εργασιών σε μία καταχώρηση (v27) */
+.task-checks{max-height:180px;overflow-y:auto;border:1px solid #c8d0da;border-radius:10px;padding:4px 10px;margin-top:4px;background:#fff}
+.task-check{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 0;border-top:1px solid #edf0f4;cursor:pointer;font-size:15px}
+.task-check:first-child{border-top:none}
+.task-check input{width:20px;height:20px;flex:none;margin:0}
+.task-check span{flex:1;min-width:0;white-space:normal;overflow-wrap:break-word;line-height:1.3}

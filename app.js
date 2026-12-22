@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '26 · 22/12/2026';
+const APP_VERSION = '27 · 22/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -201,7 +201,7 @@ function lastInspectionForTask(vehicleId, task) {
 }
 function lastEntryForTask(vehicleId, task) {
   const entries = state.history.filter((h) =>
-    h.vehicleId === vehicleId && h.kind !== 'inspection' && (h.taskId === task.id || h.taskName === task.name));
+    h.vehicleId === vehicleId && h.kind !== 'inspection' && (h.taskId === task.id || (h.taskIds || []).includes(task.id) || h.taskName === task.name));
   if (!entries.length) return null;
   entries.sort((a, b) => (a.date < b.date ? 1 : -1) || ((b.km || 0) - (a.km || 0)));
   return entries[0];
@@ -758,6 +758,24 @@ function taskOptions(v, selectedId) {
   return html;
 }
 
+function taskChecksHtml(v, checkedIds, prefix) {
+  const checked = new Set(checkedIds || []);
+  const tasks = v.tasks.filter((t) => !isNoteTask(t));
+  if (!tasks.length) return '<p class="task-meta">Καμία εργασία στο πρόγραμμα αυτού του οχήματος.</p>';
+  return '<div class="task-checks" id="' + prefix + '-checks">' + tasks.map((t) =>
+    '<label class="task-check"><input type="checkbox" value="' + t.id + '"' + (checked.has(t.id) ? ' checked' : '') + '>' +
+    '<span>' + esc(t.name) + '</span></label>').join('') + '</div>';
+}
+function selectedTasks(v, prefix) {
+  const box = document.getElementById(prefix + '-checks');
+  if (!box) return [];
+  const ids = Array.from(box.querySelectorAll('input[type=checkbox]:checked')).map((c) => c.value);
+  return ids.map((id) => v.tasks.find((t) => t.id === id)).filter(Boolean);
+}
+function clearTaskSnooze(tasks) {
+  tasks.forEach((t) => { t.snoozeDate = null; t.snoozeKm = null; t.nextInspectDate = null; t.nextInspectKm = null; });
+}
+
 function openHistoryForm(vehicleId, presetTaskId) {
   const v = vehicleById(vehicleId) || state.vehicles[0];
   if (!v) { alert('Πρόσθεσε πρώτα ένα όχημα.'); return; }
@@ -765,8 +783,8 @@ function openHistoryForm(vehicleId, presetTaskId) {
     '<label class="field">Όχημα<select id="hf-vehicle">' +
       state.vehicles.map((x) => '<option value="' + x.id + '"' + (x.id === v.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') +
     '</select></label>' +
-    '<label class="field">Εργασία<select id="hf-task">' + taskOptions(v, presetTaskId) + '</select></label>' +
-    '<label class="field" id="hf-custom-wrap" style="display:none">Όνομα εργασίας<input id="hf-custom"></label>' +
+    '<div class="field">Εργασίες που έγιναν (μία ή περισσότερες)<div id="hf-checks-wrap">' + taskChecksHtml(v, presetTaskId ? [presetTaskId] : [], 'hf') + '</div></div>' +
+    '<label class="field">Άλλη εργασία (όνομα)<input id="hf-custom" placeholder="μόνο αν δεν είναι στη λίστα"></label>' +
     '<div class="field-row"><label class="field">Ημερομηνία<input id="hf-date" type="date" value="' + todayISO() + '"></label>' +
     '<label class="field">Χιλιόμετρα<input id="hf-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label></div>' +
     '<div class="field-row"><label class="field">Κόστος (€)<input id="hf-cost" type="number" step="0.01" inputmode="decimal"></label>' +
@@ -777,27 +795,24 @@ function openHistoryForm(vehicleId, presetTaskId) {
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
 
   const vehSel = document.getElementById('hf-vehicle');
-  const taskSel = document.getElementById('hf-task');
-  function syncCustom() {
-    document.getElementById('hf-custom-wrap').style.display = taskSel.value ? 'none' : 'block';
-  }
   vehSel.addEventListener('change', () => {
     const nv = vehicleById(vehSel.value);
-    taskSel.innerHTML = taskOptions(nv);
+    document.getElementById('hf-checks-wrap').innerHTML = taskChecksHtml(nv, [], 'hf');
     document.getElementById('hf-km').value = nv.odometer ?? '';
-    syncCustom();
   });
-  taskSel.addEventListener('change', syncCustom);
-  syncCustom();
 
   document.getElementById('hf-save').addEventListener('click', async () => {
     const veh = vehicleById(vehSel.value);
-    const task = veh.tasks.find((t) => t.id === taskSel.value) || null;
-    const taskName = task ? task.name : (document.getElementById('hf-custom').value.trim() || 'Εργασία');
+    const tasks = selectedTasks(veh, 'hf');
+    const custom = document.getElementById('hf-custom').value.trim();
+    const names = tasks.map((t) => t.name);
+    if (!tasks.length && custom) names.push(custom);
+    const taskName = names.join(' + ') || 'Εργασία';
     const km = parseNum(document.getElementById('hf-km').value);
     const date = document.getElementById('hf-date').value || todayISO();
     const entry = {
-      id: uid(), vehicleId: veh.id, taskId: task ? task.id : null, taskName,
+      id: uid(), vehicleId: veh.id, taskId: tasks.length ? tasks[0].id : null,
+      taskIds: tasks.map((t) => t.id), taskName,
       date, km, cost: parseNum(document.getElementById('hf-cost').value),
       parts: document.getElementById('hf-parts').value.trim(),
       notes: document.getElementById('hf-notes').value.trim(), photoIds: []
@@ -810,7 +825,7 @@ function openHistoryForm(vehicleId, presetTaskId) {
       veh.odometerLog = veh.odometerLog || [];
       veh.odometerLog.push({ date, km });
     }
-    if (task) { task.snoozeDate = null; task.snoozeKm = null; }
+    clearTaskSnooze(tasks);
     saveState(); closeModal(); render();
   });
 }
@@ -848,6 +863,7 @@ function openInspectForm(v, task) {
 
 function openDoneForm(v, task) {
   openModal('<h2>✓ Έγινε: ' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
+    '<div class="field">Έγιναν μαζί και:' + taskChecksHtml(v, [task.id], 'df') + '</div>' +
     '<div class="field-row"><label class="field">Ημερομηνία<input id="df-date" type="date" value="' + todayISO() + '"></label>' +
     '<label class="field">Χιλιόμετρα<input id="df-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label></div>' +
     '<div class="field-row"><label class="field">Κόστος (€)<input id="df-cost" type="number" step="0.01" inputmode="decimal"></label>' +
@@ -859,8 +875,11 @@ function openDoneForm(v, task) {
   document.getElementById('df-save').addEventListener('click', async () => {
     const km = parseNum(document.getElementById('df-km').value);
     const date = document.getElementById('df-date').value || todayISO();
+    const tasks = selectedTasks(v, 'df');
+    if (!tasks.some((t) => t.id === task.id)) tasks.unshift(task);
     const entry = {
-      id: uid(), vehicleId: v.id, taskId: task.id, taskName: task.name, date, km,
+      id: uid(), vehicleId: v.id, taskId: task.id, taskIds: tasks.map((t) => t.id),
+      taskName: tasks.map((t) => t.name).join(' + '), date, km,
       cost: parseNum(document.getElementById('df-cost').value),
       parts: document.getElementById('df-parts').value.trim(),
       notes: document.getElementById('df-notes').value.trim(), photoIds: []
@@ -869,7 +888,7 @@ function openDoneForm(v, task) {
       const pid = uid(); await photoPut(pid, await compressImage(f)); entry.photoIds.push(pid);
     }
     state.history.push(entry);
-    task.snoozeDate = null; task.snoozeKm = null; task.nextInspectDate = null; task.nextInspectKm = null;
+    clearTaskSnooze(tasks);
     if (km != null && (v.odometer == null || km > v.odometer)) {
       v.odometer = km; v.odometerLog = v.odometerLog || [];
       v.odometerLog.push({ date, km });
