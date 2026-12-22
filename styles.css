@@ -130,6 +130,7 @@ a{color:var(--blue)}
 .chip.on{background:#1565c0;color:#fff;border-color:#1565c0}
 .ms-hit{display:block;width:100%;text-align:left;background:#fff;border:1px solid #dde3ea;border-radius:10px;padding:10px 12px;margin:8px 0;cursor:pointer;font:inherit}
 .ms-hit-title{font-weight:700;font-size:14px;color:#1565c0;margin-bottom:4px}
+.ms-hit-sec{font-size:13px;font-weight:600;color:#37474f;margin-bottom:4px}
 .ms-hit-snip{font-size:13px;color:#333;line-height:1.35;word-break:break-word}
 .ms-hit mark,.ms-hit-snip mark{background:#ffe082;padding:0 1px;border-radius:2px}
 .pv-overlay{position:fixed;inset:0;z-index:60;background:#444;display:flex;flex-direction:column}

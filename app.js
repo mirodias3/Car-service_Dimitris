@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '23 · 21/12/2026';
+const APP_VERSION = '24 · 22/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [

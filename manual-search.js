@@ -134,6 +134,9 @@
     return (start > 0 ? '… ' : '') + out + (start + 220 < t.length ? ' …' : '');
   }
   function sectionLabel(m, page) {
+    /* Τίτλος ενότητας από το ευρετήριο (heads, v24+)· fallback στο παλιό heuristic
+       για παλιό ευρετήριο και προσωπικά manual χωρίς heads */
+    if (m.heads && m.heads[page - 1]) return m.heads[page - 1];
     const t = m.pages[page - 1] || '';
     const mm = t.match(/\d{4}\s+([A-Z][A-Za-z &\/]+?)\s+-\s+(?:RAV4|[A-Z])/);
     return mm ? mm[1].trim() : '';
@@ -210,7 +213,8 @@
     const needles = r.phrases.concat(r.terms);
     box.innerHTML = shown.map((x, i) => {
       const m = idx.manuals[x.mi]; const sec = sectionLabel(m, x.page);
-      return '<button class="ms-hit" data-i="' + i + '"><div class="ms-hit-title">' + escH(m.title) + ' · σελ. ' + x.page + (sec ? ' · ' + escH(sec) : '') + '</div>' +
+      return '<button class="ms-hit" data-i="' + i + '"><div class="ms-hit-title">' + escH(m.title) + ' · σελ. ' + x.page + '</div>' +
+        (sec ? '<div class="ms-hit-sec">📑 ' + escH(sec) + '</div>' : '') +
         '<div class="ms-hit-snip">' + snippet(m, x.page, x.first, needles) + '</div></button>';
     }).join('');
     lastSearch.shown = shown;
@@ -271,6 +275,7 @@
     if (i < 0 || i >= list.length) return;
     cur.hit = i; const x = list[i]; const m = idx.manuals[x.mi];
     cur.file = m.file; cur.title = m.title; cur.page = x.page; cur.total = m.pages.length; cur.zoom = 1; cur.mi = x.mi;
+    cur.sec = sectionLabel(m, x.page);
     renderPage();
   }
   function gotoPage(p) {
@@ -303,7 +308,7 @@
     const token = ++renderToken;
     const $ = (id) => viewer.querySelector('#' + id);
     const needles = (lastSearch ? lastSearch.phrases.concat(lastSearch.terms) : []);
-    $('pv-title').textContent = cur.title + ' · σελ. ' + cur.page + ' / ' + cur.total;
+    $('pv-title').textContent = cur.title + ' · σελ. ' + cur.page + ' / ' + cur.total + (cur.sec ? ' · ' + cur.sec : '');
     $('pv-pg').textContent = cur.page + '/' + cur.total;
     $('pv-hit').textContent = lastSearch && lastSearch.shown ? (cur.hit + 1) + '/' + lastSearch.shown.length : '';
     $('pv-msg').innerHTML = '⏳ Φόρτωση σελίδας…';
