@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '28 · 22/12/2026';
+const APP_VERSION = '29 · 23/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -226,6 +226,25 @@ function avgKmPerMonth(vehicle) {
 function isNoteTask(t) {
   return t.note === true || (t.source || '').indexOf('Σημείωσή σου') === 0;
 }
+
+function sortedNotes(v) {
+  return v.tasks.filter(isNoteTask).sort((a, b) => (a.noteOrder ?? 0) - (b.noteOrder ?? 0));
+}
+function reorderNotes(v, fromIdx, toIdx) {
+  const notes = sortedNotes(v);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx >= notes.length || toIdx >= notes.length) return false;
+  const moved = notes.splice(fromIdx, 1)[0];
+  notes.splice(toIdx, 0, moved);
+  notes.forEach((n, i) => { n.noteOrder = i * 10; });
+  return true;
+}
+function noteToTop(v, tid) {
+  const notes = sortedNotes(v);
+  const idx = notes.findIndex((n) => n.id === tid);
+  if (idx <= 0) return false;
+  return reorderNotes(v, idx, 0);
+}
+if (typeof window !== 'undefined') { window.reorderNotes = reorderNotes; window.noteToTop = noteToTop; }
 function noteText(t) {
   return (t.source || '').replace(/^Σημείωσή σου \(Microsoft To Do, 19\/12\/2026\)\.\s*/, '');
 }
@@ -488,6 +507,7 @@ function renderVehicleDetail(v) {
       html += '<div class="task-line note-line' + (open ? ' open' : '') + '" data-expand="' + t.id + '">' +
         '<span class="note-dot">⚠️</span>' +
         '<span class="task-line-name">' + esc(t.name) + '</span>' +
+        '<button type="button" class="note-drag" data-drag="' + t.id + '" title="Σύρε για αναδιάταξη" aria-label="Σύρε για αναδιάταξη">☰</button>' +
         '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε / ελέγχθηκε">✓</button>' +
         '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
       if (open) {
@@ -501,6 +521,7 @@ function renderVehicleDetail(v) {
           '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε / ελέγχθηκε</button>' +
           '<button class="btn small" data-noteedit="' + v.id + '|' + t.id + '">✏️ Επεξεργασία</button>' +
           '<button class="btn small" data-addcomment="' + v.id + '|' + t.id + '">💬 Σχόλιο</button>' +
+          '<button class="btn small" data-notetop="' + v.id + '|' + t.id + '">⏫ Πάνω-πάνω</button>' +
           '<button class="btn small" data-noteup="' + v.id + '|' + t.id + '">⬆ Πιο επείγον</button>' +
           '<button class="btn small" data-notedown="' + v.id + '|' + t.id + '">⬇ Λιγότερο επείγον</button>' +
           '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
@@ -613,6 +634,57 @@ function renderVehicleDetail(v) {
     moveNote(b.getAttribute('data-noteup').split('|')[1], -1)));
   el.querySelectorAll('[data-notedown]').forEach((b) => b.addEventListener('click', () =>
     moveNote(b.getAttribute('data-notedown').split('|')[1], 1)));
+  el.querySelectorAll('[data-notetop]').forEach((b) => b.addEventListener('click', () => {
+    noteToTop(v, b.getAttribute('data-notetop').split('|')[1]);
+    saveState(); render();
+  }));
+  // Σύρσιμο παρατηρήσεων από τη λαβή ☰
+  el.querySelectorAll('[data-drag]').forEach((handle) => {
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const rows = Array.from(el.querySelectorAll('.note-line'));
+      const row = handle.closest('.note-line');
+      const fromIdx = rows.indexOf(row);
+      if (fromIdx < 0) return;
+      const rects = rows.map((r) => r.getBoundingClientRect());
+      const startY = e.clientY;
+      let toIdx = fromIdx;
+      row.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      const onMove = (ev) => {
+        const dy = ev.clientY - startY;
+        row.style.transform = 'translateY(' + dy + 'px)';
+        const mid = rects[fromIdx].top + rects[fromIdx].height / 2 + dy;
+        toIdx = fromIdx;
+        rows.forEach((r, i) => {
+          if (i === fromIdx) return;
+          const c = rects[i].top + rects[i].height / 2;
+          if (i < fromIdx && mid < c) toIdx = Math.min(toIdx, i);
+          if (i > fromIdx && mid > c) toIdx = Math.max(toIdx, i);
+        });
+        rows.forEach((r, i) => {
+          if (i === fromIdx) return;
+          let shift = 0;
+          if (fromIdx < toIdx && i > fromIdx && i <= toIdx) shift = -rects[fromIdx].height;
+          if (fromIdx > toIdx && i < fromIdx && i >= toIdx) shift = rects[fromIdx].height;
+          r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+        });
+      };
+      const onUp = () => {
+        handle.removeEventListener('pointermove', onMove);
+        handle.removeEventListener('pointerup', onUp);
+        handle.removeEventListener('pointercancel', onUp);
+        rows.forEach((r) => { r.style.transform = ''; });
+        row.classList.remove('dragging');
+        if (toIdx !== fromIdx) { reorderNotes(v, fromIdx, toIdx); saveState(); }
+        render();
+      };
+      handle.addEventListener('pointermove', onMove);
+      handle.addEventListener('pointerup', onUp);
+      handle.addEventListener('pointercancel', onUp);
+    });
+    handle.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
+  });
   el.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-tick').split('|')[1];
     openDoneForm(v, v.tasks.find((t) => t.id === tid));

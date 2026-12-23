@@ -152,3 +152,7 @@ a{color:var(--blue)}
 .task-check:first-child{border-top:none}
 .task-check input{width:20px;height:20px;flex:none;margin:0}
 .task-check span{flex:1;min-width:0;white-space:normal;overflow-wrap:break-word;line-height:1.3}
+.note-drag{flex:none;width:36px;height:36px;border:1px solid #e3c98a;background:#fff8e6;border-radius:8px;font-size:17px;line-height:1;color:#8a6d1a;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+.note-drag:active{cursor:grabbing}
+.note-line{transition:transform .15s ease}
+.note-line.dragging{position:relative;z-index:5;background:#fff3d6;box-shadow:0 4px 14px rgba(0,0,0,.18);transition:none}
