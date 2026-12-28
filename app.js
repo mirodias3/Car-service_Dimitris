@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '33 · 28/12/2026';
+const APP_VERSION = '34 · 28/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1703,15 +1703,28 @@ function openVehicleManualSearch(v, query) {
   if (typeof openManualSearch === 'function') openManualSearch({ scope: manualScopeFor(v), query: query || undefined });
 }
 
+
+/* Ιδιωτικά manual: λήψη από το ιδιωτικό repo με το GitHub token των Ρυθμίσεων */
+window.fetchPrivateManual = async function (path) {
+  const cfg = ghConfig();
+  if (!cfg.token) throw new Error('Λείπει το GitHub token από τις Ρυθμίσεις.');
+  const name = path.replace(/^manuals\//, '');
+  const r = await fetch('https://api.github.com/repos/' + cfg.repo + '/contents/manuals/' + encodeURIComponent(name) + '?t=' + Date.now(), {
+    headers: { 'Authorization': 'Bearer ' + cfg.token, 'Accept': 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' },
+    cache: 'no-store'
+  });
+  if (!r.ok) throw new Error('Ιδιωτικό manual ' + name + ': GitHub ' + r.status);
+  return r;
+};
+
 /* ===== Offline manual: λήψη PDF + ευρετηρίου στο κινητό (Cache API) ===== */
 const MANUALS_CACHE_NAME = 'car-manuals-v1';
 function offlineMeta() { try { return JSON.parse(localStorage.getItem('manualsOffline') || '{}'); } catch (e) { return {}; } }
 function setOfflineMeta(m) { try { localStorage.setItem('manualsOffline', JSON.stringify(m)); } catch (e) {} }
 function fmtMB(bytes) { return (bytes / 1048576).toFixed(bytes > 10485760 ? 0 : 1) + ' MB'; }
 async function fetchManualIndex() {
-  const r = await fetch('manuals/search-index.json');
-  if (!r.ok) throw new Error('Δεν βρέθηκε το ευρετήριο manual.');
-  return r.json();
+  try { const r = await window.fetchPrivateManual('manuals/search-index.json'); return r.json(); }
+  catch (e) { const r = await fetch('manuals/search-index.json'); if (!r.ok) throw new Error('Δεν βρέθηκε το ευρετήριο manual.'); return r.json(); }
 }
 async function downloadManualsOffline(v, statusEl, btn) {
   const group = manualScopeFor(v);
@@ -1724,13 +1737,15 @@ async function downloadManualsOffline(v, statusEl, btn) {
     const files = idx.manuals.filter((m) => m.group === group).map((m) => m.file);
     if (!files.length) { statusEl.textContent = 'Δεν βρέθηκαν PDF για αυτό το όχημα.'; return; }
     const cache = await caches.open(MANUALS_CACHE_NAME);
-    const idxResp = await fetch('manuals/search-index.json');
-    await cache.put('manuals/search-index.json', idxResp.clone());
+    try { const ir = await window.fetchPrivateManual('manuals/search-index.json'); await cache.put('manuals/search-index.json', ir); }
+    catch (e) { const ir2 = await fetch('manuals/search-index.json'); await cache.put('manuals/search-index.json', ir2); }
     let doneBytes = 0;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       statusEl.textContent = 'Λήψη ' + (i + 1) + '/' + files.length + '… (' + fmtMB(doneBytes) + ')';
-      const resp = await fetch(f);
+      let resp;
+      try { resp = await window.fetchPrivateManual(f); }
+      catch (e) { resp = await fetch(f); }
       if (!resp.ok) throw new Error('Απέτυχε η λήψη: ' + f);
       const toStore = resp.clone();
       const buf = await resp.arrayBuffer();

@@ -63,7 +63,11 @@
     onStatus && onStatus('Φόρτωση ευρετηρίου manual…');
     const unlocked = (typeof window.manualsUnlocked === 'function') ? window.manualsUnlocked() : false;
     idxPromise = (unlocked
-      ? fetch(INDEX_URL).then((r) => { if (!r.ok) throw new Error('Δεν βρέθηκε το ' + INDEX_URL + ' (' + r.status + ')'); return r.json(); })
+      ? (async () => {
+          if (window.caches) { const hit = await caches.match(INDEX_URL, { ignoreSearch: true }); if (hit) { try { return await hit.clone().json(); } catch (e) {} } }
+          if (typeof window.fetchPrivateManual === 'function') { try { const r = await window.fetchPrivateManual(INDEX_URL); return await r.json(); } catch (e) {} }
+          const r = await fetch(INDEX_URL); if (!r.ok) throw new Error('Δεν βρέθηκε το ' + INDEX_URL + ' (' + r.status + ')'); return r.json();
+        })()
       : Promise.resolve({ manuals: [] }))
       .then((j) => mergePersonal(j))
       .then((j) => {
@@ -301,6 +305,9 @@
         if (hit) cachedData = await hit.arrayBuffer();
       }
     } catch (e) { cachedData = null; }
+    if (!cachedData && typeof window.fetchPrivateManual === 'function' && file.indexOf('manuals/') === 0) {
+      try { const r = await window.fetchPrivateManual(file); cachedData = await r.arrayBuffer(); } catch (e) { cachedData = null; }
+    }
     if (cachedData) task = lib.getDocument({ data: cachedData });
     else task = lib.getDocument({ url: file, rangeChunkSize: 131072, disableAutoFetch: true, disableStream: true });
     const doc = await task.promise;
