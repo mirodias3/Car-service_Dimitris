@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '31 · 28/12/2026';
+const APP_VERSION = '32 · 28/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1393,13 +1393,23 @@ async function githubSyncNow(manual) {
     const payload = { app: 'car-service', version: 2, exportedAt: new Date().toISOString(), state, photoIds: ids };
     const content = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
     const api = ghApi(cfg, 'backup.json');
-    let sha = null;
-    const getResp = await fetch(api, { headers: ghHeaders(cfg) });
-    if (getResp.ok) { const j = await getResp.json(); sha = j.sha; }
-    const body = { message: 'Αυτόματο αντίγραφο ' + todayISO(), content };
-    if (sha) body.sha = sha;
-    const putResp = await fetch(api, { method: 'PUT', headers: ghHeaders(cfg), body: JSON.stringify(body) });
-    if (!putResp.ok) throw new Error('GitHub ' + putResp.status);
+    let putResp = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let sha = null;
+      const getResp = await fetch(api + '?t=' + Date.now(), { headers: ghHeaders(cfg), cache: 'no-store' });
+      if (getResp.ok) { const j = await getResp.json(); sha = j.sha; }
+      const body = { message: 'Αυτόματο αντίγραφο ' + todayISO(), content };
+      if (sha) body.sha = sha;
+      putResp = await fetch(api, { method: 'PUT', headers: ghHeaders(cfg), body: JSON.stringify(body) });
+      if (putResp.ok) break;
+      if (putResp.status !== 409 && putResp.status !== 422) break;
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    if (!putResp.ok) {
+      let detail = '';
+      try { detail = (await putResp.json()).message || ''; } catch (e) {}
+      throw new Error('GitHub ' + putResp.status + (detail ? ' — ' + detail : ''));
+    }
     localStorage.setItem(AUTO_KEY, new Date().toISOString());
     if (manual) alert('Το αντίγραφο ανέβηκε στο GitHub (' + cfg.repo + ').');
   } finally {
