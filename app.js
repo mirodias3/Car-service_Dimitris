@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '30 · 28/12/2026';
+const APP_VERSION = '31 · 28/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1790,6 +1790,10 @@ async function pmDelete(id) {
     tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
   });
 }
+window.manualsUnlocked = function () {
+  try { const c = ghConfig(); if (c && c.token) return true; } catch (e) {}
+  try { return Object.keys(offlineMeta()).length > 0; } catch (e) { return false; }
+};
 window.getPersonalManuals = async function () {
   const all = await pmAll();
   return all.map((m) => ({ id: 'pm-' + m.id, title: m.title, group: m.group, file: 'personal:' + m.id, pages: m.pages }));
@@ -1811,6 +1815,29 @@ async function addPersonalManual(v, file, statusEl) {
     render();
   } catch (e) {
     statusEl.textContent = '⚠️ Δεν διαβάστηκε το PDF: ' + e.message;
+  }
+}
+async function addCloudManual(v, statusEl) {
+  const url = prompt('Σύνδεσμος προς PDF manual (απευθείας PDF ή δημόσιο cloud link):');
+  if (!url) return;
+  try {
+    statusEl.textContent = 'Λήψη manual από σύνδεσμο…';
+    let u = url.trim();
+    const drive = u.match(/drive\.google\.com\/file\/d\/([^/]+)/);
+    if (drive) u = 'https://drive.google.com/uc?export=download&id=' + drive[1];
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = await r.arrayBuffer();
+    const head = new TextDecoder().decode(new Uint8Array(buf.slice(0, 5)));
+    if (head.indexOf('%PDF') !== 0) throw new Error('Ο σύνδεσμος δεν έδωσε απευθείας PDF. Κατέβασέ το και βάλε το με «Manual από αρχείο».');
+    const name = decodeURIComponent((u.split('/').pop() || 'manual').split('?')[0]).replace(/\.pdf$/i, '') || 'Manual από σύνδεσμο';
+    const pages = await window.extractPdfText(buf, (i, n) => { statusEl.textContent = 'Εξαγωγή κειμένου: σελίδα ' + i + '/' + n + '…'; });
+    const rec = { id: 'm' + Date.now().toString(36), vehicleId: v.id, group: manualScopeFor(v), title: name, pages: pages, data: buf, addedAt: new Date().toISOString(), sourceUrl: url.trim() };
+    await pmPut(rec);
+    statusEl.textContent = '✅ Προστέθηκε από σύνδεσμο: ' + name + ' (' + pages.length + ' σελίδες). Δουλεύει και offline.';
+    render();
+  } catch (e) {
+    statusEl.textContent = '⚠️ Δεν κατέβηκε: ' + e.message + ' Αν το cloud δεν επιτρέπει απευθείας λήψη, κατέβασέ το στη συσκευή και βάλε το από αρχείο.';
   }
 }
 async function renderPersonalManuals(v) {
@@ -1842,7 +1869,8 @@ function renderPartsSpecs(v) {
     (offMeta ? '<button class="btn small danger" id="vd-offdel">🗑 Διαγραφή offline</button>' : '') + '</div>';
   h += '<div class="specs-title">Προσωπικά manual (από αρχεία μου)</div>' +
     '<div id="vd-pmlist"><div class="task-meta">Φόρτωση…</div></div>' +
-    '<div class="btn-row"><button class="btn small" id="vd-pmadd">＋ Manual από αρχείο (PDF)</button></div>' +
+     '<div class="btn-row"><button class="btn small" id="vd-pmadd">＋ Manual από αρχείο (PDF)</button>' +
+    '<button class="btn small" id="vd-pmcloud">☁️ Manual από σύνδεσμο</button></div>' +
     '<input type="file" id="vd-pmfile" accept="application/pdf" class="hidden">' +
     '<p class="task-meta">Το PDF μένει στη συσκευή σου και ψάχνεται από την αναζήτηση manual. Αν είναι σκαναρισμένο χωρίς κείμενο, η αναζήτηση δεν θα βρίσκει λέξεις μέσα του.</p>';
   const localManuals = v.manuals.filter((m) => m.local);
@@ -1941,6 +1969,8 @@ function bindPartsSpecs(el, v) {
     pmAdd.addEventListener('click', () => pmFile.click());
     pmFile.addEventListener('change', () => { if (pmFile.files && pmFile.files[0]) addPersonalManual(v, pmFile.files[0], offStatus); });
   }
+  const pmCloud = document.getElementById('vd-pmcloud');
+  if (pmCloud) pmCloud.addEventListener('click', () => addCloudManual(v, offStatus));
   on('[data-medit]', (b) => openManualForm(v, v.manuals.find((x) => x.id === b.getAttribute('data-medit'))));
   on('[data-mlocal]', (b) => openLocalManual(v.manuals.find((x) => x.id === b.getAttribute('data-mlocal'))));
   on('[data-xpand]', (b) => {

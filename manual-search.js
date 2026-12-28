@@ -61,7 +61,10 @@
     if (idx) return Promise.resolve(idx);
     if (idxPromise) return idxPromise;
     onStatus && onStatus('Φόρτωση ευρετηρίου manual…');
-    idxPromise = fetch(INDEX_URL).then((r) => { if (!r.ok) throw new Error('Δεν βρέθηκε το ' + INDEX_URL + ' (' + r.status + ')'); return r.json(); })
+    const unlocked = (typeof window.manualsUnlocked === 'function') ? window.manualsUnlocked() : false;
+    idxPromise = (unlocked
+      ? fetch(INDEX_URL).then((r) => { if (!r.ok) throw new Error('Δεν βρέθηκε το ' + INDEX_URL + ' (' + r.status + ')'); return r.json(); })
+      : Promise.resolve({ manuals: [] }))
       .then((j) => mergePersonal(j))
       .then((j) => {
         j.manuals.forEach((m) => { m.norm = m.pages.map(norm); });
