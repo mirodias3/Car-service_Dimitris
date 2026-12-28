@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '29 · 23/12/2026';
+const APP_VERSION = '30 · 28/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -423,7 +423,7 @@ function renderHome() {
     const overdueCount = rows.filter((r) => r.st.status === 'overdue').length;
     const soonCount = rows.filter((r) => r.st.status === 'soon').length;
     const inspectCount = rows.filter((r) => r.st.status === 'inspect').length;
-    const noteCount = v.tasks.filter(isNoteTask).length;
+    const noteCount = v.tasks.filter((t) => isNoteTask(t) && !t.noteDone).length;
     const nextRow = rows.find((r) => r.st.status === 'overdue' || r.st.status === 'soon' || r.st.status === 'inspect');
     const card = document.createElement('div');
     card.className = 'vehicle-card picker-card';
@@ -499,16 +499,16 @@ function renderVehicleDetail(v) {
     '</div></div>';
 
   const noteTasks = v.tasks.filter(isNoteTask)
-    .sort((a, b) => (a.noteOrder ?? 0) - (b.noteOrder ?? 0));
+    .sort((a, b) => ((a.noteDone ? 1 : 0) - (b.noteDone ? 1 : 0)) || ((a.noteOrder ?? 0) - (b.noteOrder ?? 0)));
   if (noteTasks.length) {
-    html += '<div class="card notes-card"><h3>⚠️ Παρατηρήσεις — να ελεγχθούν / να ρωτήσω τον μηχανικό (' + noteTasks.length + ')</h3>';
+    html += '<div class="card notes-card"><h3>⚠️ Παρατηρήσεις — να ελεγχθούν / να ρωτήσω τον μηχανικό (' + noteTasks.filter((t) => !t.noteDone).length + ')</h3>';
     noteTasks.forEach((t) => {
       const open = expandedTaskId === t.id;
-      html += '<div class="task-line note-line' + (open ? ' open' : '') + '" data-expand="' + t.id + '">' +
-        '<span class="note-dot">⚠️</span>' +
-        '<span class="task-line-name">' + esc(t.name) + '</span>' +
+      html += '<div class="task-line note-line' + (open ? ' open' : '') + (t.noteDone ? ' note-done' : '') + '" data-expand="' + t.id + '">' +
+        '<span class="note-dot">' + (t.noteDone ? '✓' : '⚠️') + '</span>' +
+        '<span class="task-line-name' + (t.noteDone ? ' struck' : '') + '">' + esc(t.name) + '</span>' +
         '<button type="button" class="note-drag" data-drag="' + t.id + '" title="Σύρε για αναδιάταξη" aria-label="Σύρε για αναδιάταξη">☰</button>' +
-        '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε / ελέγχθηκε">✓</button>' +
+        (t.noteDone ? '' : '<button class="tick-btn small-tick" data-notedone="' + v.id + '|' + t.id + '" title="Έγινε / ελέγχθηκε">✓</button>') +
         '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
       if (open) {
         const comments = t.comments || [];
@@ -518,7 +518,10 @@ function renderVehicleDetail(v) {
             '<div class="task-meta comment-line">💬 <b>' + fmtDate(c.date) + '</b> ' + esc(c.text) +
             ' <button class="btn small danger" data-delcomment="' + v.id + '|' + t.id + '|' + ci + '" title="Διαγραφή σχολίου">✕</button></div>').join('') +
           '<div class="btn-row">' +
-          '<button class="btn small primary" data-tick="' + v.id + '|' + t.id + '">✓ Έγινε / ελέγχθηκε</button>' +
+          (t.noteDone
+            ? '<button class="btn small" data-noteundo="' + v.id + '|' + t.id + '">↩ Επαναφορά</button>' +
+              '<button class="btn small danger" data-notedel="' + v.id + '|' + t.id + '">🗑 Διαγραφή οριστικά</button>'
+            : '<button class="btn small primary" data-notedone="' + v.id + '|' + t.id + '">✓ Έγινε / ελέγχθηκε</button>') +
           '<button class="btn small" data-noteedit="' + v.id + '|' + t.id + '">✏️ Επεξεργασία</button>' +
           '<button class="btn small" data-addcomment="' + v.id + '|' + t.id + '">💬 Σχόλιο</button>' +
           '<button class="btn small" data-notetop="' + v.id + '|' + t.id + '">⏫ Πάνω-πάνω</button>' +
@@ -688,6 +691,21 @@ function renderVehicleDetail(v) {
   el.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-tick').split('|')[1];
     openDoneForm(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-notedone]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-notedone').split('|')[1];
+    openNoteDoneChoice(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-noteundo]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-noteundo').split('|')[1];
+    const t = v.tasks.find((x) => x.id === tid); if (t) { t.noteDone = false; t.noteDoneDate = null; }
+    saveState(); render();
+  }));
+  el.querySelectorAll('[data-notedel]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-notedel').split('|')[1];
+    if (!confirm('Διαγραφή παρατήρησης οριστικά;')) return;
+    v.tasks = v.tasks.filter((x) => x.id !== tid);
+    saveState(); render();
   }));
   el.querySelectorAll('[data-parts]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-parts').split('|')[1];
@@ -933,7 +951,28 @@ function openInspectForm(v, task) {
   });
 }
 
-function openDoneForm(v, task) {
+function openNoteDoneChoice(v, task) {
+  openModal('<h2>✓ Έγινε: ' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
+    '<p class="task-meta">Τι να γίνει η παρατήρηση;</p>' +
+    '<div class="btn-row">' +
+    '<button class="btn primary" id="nd-strike">✎ Να φαίνεται διαγραμμένη (μένει στη λίστα)</button>' +
+    '<button class="btn danger" id="nd-delete">🗑 Να σβηστεί εντελώς</button>' +
+    '<button class="btn" id="nd-history">📋 Καταχώρηση στο ιστορικό (κόστος/χλμ) και διαγραφή</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('nd-strike').addEventListener('click', () => {
+    task.noteDone = true; task.noteDoneDate = todayISO();
+    saveState(); closeModal(); render();
+  });
+  document.getElementById('nd-delete').addEventListener('click', () => {
+    v.tasks = v.tasks.filter((x) => x.id !== task.id);
+    saveState(); closeModal(); render();
+  });
+  document.getElementById('nd-history').addEventListener('click', () => {
+    openDoneForm(v, task, () => { v.tasks = v.tasks.filter((x) => x.id !== task.id); });
+  });
+}
+
+function openDoneForm(v, task, afterSave) {
   openModal('<h2>✓ Έγινε: ' + esc(task.name) + '</h2><p>' + esc(v.name) + '</p>' +
     '<div class="field">Έγιναν μαζί και:' + taskChecksHtml(v, [task.id], 'df') + '</div>' +
     '<div class="field-row"><label class="field">Ημερομηνία<input id="df-date" type="date" value="' + todayISO() + '"></label>' +
@@ -965,6 +1004,7 @@ function openDoneForm(v, task) {
       v.odometer = km; v.odometerLog = v.odometerLog || [];
       v.odometerLog.push({ date, km });
     }
+    if (afterSave) afterSave();
     saveState(); closeModal(); render();
   });
 }
