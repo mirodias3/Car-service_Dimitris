@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '32 · 28/12/2026';
+const APP_VERSION = '33 · 28/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -498,6 +498,7 @@ function renderVehicleDetail(v) {
     '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
     '</div></div>';
 
+  html += renderManualCard(v);
   const noteTasks = v.tasks.filter(isNoteTask)
     .sort((a, b) => ((a.noteDone ? 1 : 0) - (b.noteDone ? 1 : 0)) || ((a.noteOrder ?? 0) - (b.noteOrder ?? 0)));
   if (noteTasks.length) {
@@ -1866,7 +1867,7 @@ async function renderPersonalManuals(v) {
   } catch (e) { el.innerHTML = '<div class="task-meta">⚠️ ' + esc(e.message) + '</div>'; }
 }
 
-function renderPartsSpecs(v) {
+function renderManualCard(v) {
   v.parts = v.parts || []; v.specs = v.specs || []; v.manuals = v.manuals || [];
   let h = '<div class="card"><h3>📖 Manual</h3>';
   h += '<div class="btn-row"><button class="btn primary" id="vd-msearch">📚 Αναζήτηση στο manual</button></div>' +
@@ -1877,10 +1878,10 @@ function renderPartsSpecs(v) {
     : 'Χωρίς offline αντίγραφο — η αναζήτηση θέλει σύνδεση.') + '</div>' +
     '<div class="btn-row"><button class="btn small" id="vd-offdl">⬇ Λήψη για offline</button>' +
     (offMeta ? '<button class="btn small danger" id="vd-offdel">🗑 Διαγραφή offline</button>' : '') + '</div>';
-  h += '<div class="specs-title">Προσωπικά manual (από αρχεία μου)</div>' +
+  h += '<div class="specs-title">Τα manual μου για αυτό το όχημα</div>' +
     '<div id="vd-pmlist"><div class="task-meta">Φόρτωση…</div></div>' +
-     '<div class="btn-row"><button class="btn small" id="vd-pmadd">＋ Manual από αρχείο (PDF)</button>' +
-    '<button class="btn small" id="vd-pmcloud">☁️ Manual από σύνδεσμο</button></div>' +
+     '<div class="btn-row"><button class="btn primary" id="vd-pmadd">＋ Manual από αρχείο (PDF)</button>' +
+    '<button class="btn primary" id="vd-pmcloud">☁️ Manual από σύνδεσμο (cloud)</button></div>' +
     '<input type="file" id="vd-pmfile" accept="application/pdf" class="hidden">' +
     '<p class="task-meta">Το PDF μένει στη συσκευή σου και ψάχνεται από την αναζήτηση manual. Αν είναι σκαναρισμένο χωρίς κείμενο, η αναζήτηση δεν θα βρίσκει λέξεις μέσα του.</p>';
   const localManuals = v.manuals.filter((m) => m.local);
@@ -1897,7 +1898,11 @@ function renderPartsSpecs(v) {
     }
   });
   h += '<div class="btn-row"><button class="btn small" id="vd-madd">＋ Τοπικό manual</button></div></div>';
-  h += '<div class="card"><h3>🔩 Ανταλλακτικά</h3>';
+  return h;
+}
+function renderPartsSpecs(v) {
+  v.parts = v.parts || []; v.specs = v.specs || []; v.manuals = v.manuals || [];
+  let h = '<div class="card"><h3>🔩 Ανταλλακτικά</h3>';
   if (!v.parts.length) h += '<p class="empty">Καμία γραμμή ακόμη.</p>';
   v.parts.forEach((p) => {
     const meta = [p.partNo && ('Κωδ. ' + p.partNo), p.brand, p.price != null ? fmtMoney(p.price) : '', p.shop].filter(Boolean).map(esc).join(' · ');
