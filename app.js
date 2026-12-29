@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '38 · 29/12/2026';
+const APP_VERSION = '39 · 29/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1137,7 +1137,12 @@ function openTaskEdit(v, task, asNote) {
       return (orders.length ? Math.max(...orders) : 0) + 10;
     };
     if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, noteOrder: isNote ? nextNoteOrder() : null, recheckKm, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.recheckKm = recheckKm; task.nextInspectKm = nextInspectKm; if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
+    else { const prevNextInspectKm = task.nextInspectKm ?? null;
+      task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.recheckKm = recheckKm; task.nextInspectKm = nextInspectKm;
+      if (nextInspectKm != null) {
+        const dup = state.history.some((h) => h.vehicleId === v.id && h.taskId === task.id && h.kind === 'inspection' && h.date === todayISO() && (h.notes || '').indexOf(fmtKm(nextInspectKm)) >= 0);
+        if (!dup) state.history.push({ id: uid(), vehicleId: v.id, taskId: task.id, taskName: task.name + ' (έλεγχος)', kind: 'inspection', date: todayISO(), km: v.odometer ?? null, cost: null, parts: '', notes: 'Ελέγχθηκε σήμερα — επανέλεγχος στα ' + fmtKm(nextInspectKm) + '.', photoIds: [] });
+      } if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
     saveState(); closeModal(); render();
   });
 }
