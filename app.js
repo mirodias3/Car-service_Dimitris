@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '34 · 28/12/2026';
+const APP_VERSION = '35 · 29/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -508,6 +508,7 @@ function renderVehicleDetail(v) {
       html += '<div class="task-line note-line' + (open ? ' open' : '') + (t.noteDone ? ' note-done' : '') + '" data-expand="' + t.id + '">' +
         '<span class="note-dot">' + (t.noteDone ? '✓' : '⚠️') + '</span>' +
         '<span class="task-line-name' + (t.noteDone ? ' struck' : '') + '">' + esc(t.name) + '</span>' +
+        (t.recheckKm != null && !t.noteDone ? '<span class="task-line-due" style="' + ((v.odometer||0) >= t.recheckKm ? 'color:var(--red,#c0392b);font-weight:bold' : '') + '">🔁 ' + fmtKm(t.recheckKm) + ((v.odometer||0) >= t.recheckKm ? ' — ώρα ελέγχου!' : ' (σε ' + fmtKm(t.recheckKm - (v.odometer||0)) + ')') + '</span>' : '') +
         '<button type="button" class="note-drag" data-drag="' + t.id + '" title="Σύρε για αναδιάταξη" aria-label="Σύρε για αναδιάταξη">☰</button>' +
         (t.noteDone ? '' : '<button class="tick-btn small-tick" data-notedone="' + v.id + '|' + t.id + '" title="Έγινε / ελέγχθηκε">✓</button>') +
         '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
@@ -1086,8 +1087,14 @@ function openTaskEdit(v, task, asNote) {
     '<label class="field">Έλεγχος κάθε (μήνες)<input id="te-imo" type="number" inputmode="numeric" value="' + (task.inspectMonths ?? '') + '" placeholder="κενό = προεπιλογή"></label></div>' +
     '<p class="task-meta">Για δουλειές που κρίνονται με οπτικό έλεγχο (τακάκια, ελαστικά κ.λπ.): κάθε πότε να ξαναελέγχεται αν δεν χρειάζεται αλλαγή.</p>' +
     '<label class="field">Πηγή διαστήματος ή σχόλια παρατήρησης<textarea id="te-source" rows="2">' + esc(task.source || '') + '</textarea></label>' +
+    '<label class="field">🔁 Επανέλεγχος στα χλμ (παρατήρηση)<input id="te-recheck" type="number" inputmode="numeric" value="' + (task.recheckKm ?? '') + '" placeholder="π.χ. ' + ((v.odometer||0)+5000) + ' = +5.000 από τώρα"></label>' +
+    '<div class="btn-row"><button type="button" class="btn small" data-recheckadd="1000">+1.000</button><button type="button" class="btn small" data-recheckadd="3000">+3.000</button><button type="button" class="btn small" data-recheckadd="5000">+5.000</button><button type="button" class="btn small" data-recheckadd="10000">+10.000</button></div>' +
+    '<p class="task-meta">Για παρατήρηση: στα πόσα χλμ να ξαναελεγχθεί. Τα κουμπιά βάζουν τρέχοντα χλμ + διάστημα.</p>' +
     '<div class="btn-row"><button class="btn primary" id="te-save">Αποθήκευση</button>' +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.querySelectorAll('[data-recheckadd]').forEach((b) => b.addEventListener('click', () => {
+    document.getElementById('te-recheck').value = (v.odometer || 0) + Number(b.getAttribute('data-recheckadd'));
+  }));
   document.getElementById('te-save').addEventListener('click', () => {
     const name = document.getElementById('te-name').value.trim();
     if (!name) { alert('Δώσε όνομα εργασίας.'); return; }
@@ -1096,13 +1103,14 @@ function openTaskEdit(v, task, asNote) {
     const ikm = parseNum(document.getElementById('te-ikm').value);
     const imo = parseNum(document.getElementById('te-imo').value);
     const src = document.getElementById('te-source').value.trim();
+    const recheckKm = parseNum(document.getElementById('te-recheck').value);
     const isNote = document.getElementById('te-note').checked;
     const nextNoteOrder = () => {
       const orders = v.tasks.filter(isNoteTask).map((n) => n.noteOrder ?? 0);
       return (orders.length ? Math.max(...orders) : 0) + 10;
     };
-    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, noteOrder: isNote ? nextNoteOrder() : null, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
+    if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, noteOrder: isNote ? nextNoteOrder() : null, recheckKm, snoozeDate: null, snoozeKm: null });
+    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.recheckKm = recheckKm; if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
     saveState(); closeModal(); render();
   });
 }

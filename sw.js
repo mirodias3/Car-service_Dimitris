@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'car-service-v34';
+const CACHE = 'car-service-v35';
 const MANUALS_CACHE = 'car-manuals-v1';
 const ASSETS = [
   './',
