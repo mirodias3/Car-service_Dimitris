@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '37 · 29/12/2026';
+const APP_VERSION = '38 · 29/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -291,14 +291,14 @@ function taskStatus(vehicle, task) {
     nextInspectKm = task.nextInspectKm != null ? task.nextInspectKm : (iv.km && insp.km != null ? insp.km + iv.km : null);
     const iRemDays = nextInspectDate ? daysBetween(today, nextInspectDate) : null;
     const iRemKm = (nextInspectKm != null && vehicle.odometer != null) ? nextInspectKm - vehicle.odometer : null;
-    inspectDue = (iRemDays != null && iRemDays < 0) || (iRemKm != null && iRemKm < 0);
+    inspectDue = (iRemDays != null && iRemDays <= 30) || (iRemKm != null && iRemKm <= 500);
     inspectedOk = !inspectDue;
   } else if (iv.km || iv.months) {
     nextInspectDate = iv.months && last.date ? addMonths(last.date, iv.months) : null;
-    nextInspectKm = iv.km && last.km != null ? last.km + iv.km : null;
+    nextInspectKm = task.nextInspectKm != null ? task.nextInspectKm : (iv.km && last.km != null ? last.km + iv.km : null);
     const iRemDays = nextInspectDate ? daysBetween(today, nextInspectDate) : null;
     const iRemKm = (nextInspectKm != null && vehicle.odometer != null) ? nextInspectKm - vehicle.odometer : null;
-    inspectDue = (iRemDays != null && iRemDays < 0) || (iRemKm != null && iRemKm < 0);
+    inspectDue = (iRemDays != null && iRemDays <= 30) || (iRemKm != null && iRemKm <= 500);
   }
 
   let status, sortKey;
@@ -309,9 +309,11 @@ function taskStatus(vehicle, task) {
   else if (soon) { status = 'soon'; sortKey = 1; }
   else if (noDue) { status = 'unknown'; sortKey = 3; }
   else { status = 'ok'; sortKey = 2; }
+  const iRemKmU = (nextInspectKm != null && vehicle.odometer != null) ? (nextInspectKm - vehicle.odometer) / 15 : 99999;
   const urgency = Math.min(
     effRemDays != null ? effRemDays : 99999,
-    effRemKm != null ? effRemKm / 15 : 99999);
+    effRemKm != null ? effRemKm / 15 : 99999,
+    iRemKmU);
   return { status, last, dueDate, dueKm, remKm, remDays, estDate, sortKey, urgency, insp, nextInspectDate, nextInspectKm, inspectedOk };
 }
 
@@ -355,6 +357,7 @@ function shortDue(st) {
   if (!st.last) return 'χωρίς ιστορικό';
   if (st.status === 'inspect') return 'ώρα για έλεγχο';
   const bits = [];
+  if (st.nextInspectKm != null) bits.push('🔍 ' + fmtKm(st.nextInspectKm));
   if (st.remKm != null) bits.push(st.remKm >= 0 ? 'σε ' + fmtKm(st.remKm) : 'πέρασες ' + fmtKm(-st.remKm));
   if (st.remDays != null) bits.push(st.remDays >= 0 ? 'σε ' + st.remDays + ' ημ.' : 'πριν ' + (-st.remDays) + ' ημ.');
   return bits.join(' · ') || '—';
@@ -942,9 +945,14 @@ function openInspectForm(v, task) {
     '<label class="field">Χιλιόμετρα<input id="if-km" type="number" inputmode="numeric" value="' + (v.odometer ?? '') + '"></label></div>' +
     '<div class="field-row"><label class="field">Επόμενος έλεγχος σε (χλμ)<input id="if-nextkm" type="number" inputmode="numeric" value="' + (iv.km ?? '') + '" placeholder="κενό = χωρίς όριο"></label>' +
     '<label class="field">Επόμενος έλεγχος σε (μήνες)<input id="if-nextmo" type="number" inputmode="numeric" value="' + (iv.months ?? '') + '" placeholder="κενό = χωρίς όριο"></label></div>' +
+    '<div class="btn-row"><button type="button" class="btn small" data-ifadd="1000">+1.000</button><button type="button" class="btn small" data-ifadd="3000">+3.000</button><button type="button" class="btn small" data-ifadd="5000">+5.000</button><button type="button" class="btn small" data-ifadd="10000">+10.000</button></div>' +
+    '<p class="task-meta">Τα κουμπιά βάζουν «επόμενος έλεγχος σε» τόσα χλμ από τώρα — π.χ. τακάκια λεπτά αλλά OK: +5.000.</p>' +
     '<label class="field">Σημειώσεις ελέγχου (π.χ. πάχος τακακιών)<textarea id="if-notes" rows="2"></textarea></label>' +
     '<div class="btn-row"><button class="btn primary" id="if-save">Καταχώρηση ελέγχου</button>' +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.querySelectorAll('[data-ifadd]').forEach((b) => b.addEventListener('click', () => {
+    document.getElementById('if-nextkm').value = b.getAttribute('data-ifadd');
+  }));
   document.getElementById('if-save').addEventListener('click', () => {
     const km = parseNum(document.getElementById('if-km').value);
     const date = document.getElementById('if-date').value || todayISO();
@@ -1095,6 +1103,9 @@ function openTaskEdit(v, task, asNote) {
     '<label class="field">🔁 Επανέλεγχος στα χλμ (παρατήρηση)<input id="te-recheck" type="number" inputmode="numeric" value="' + (task.recheckKm ?? '') + '" placeholder="π.χ. ' + ((v.odometer||0)+5000) + ' = +5.000 από τώρα"></label>' +
     '<div class="btn-row"><button type="button" class="btn small" data-recheckadd="1000">+1.000</button><button type="button" class="btn small" data-recheckadd="3000">+3.000</button><button type="button" class="btn small" data-recheckadd="5000">+5.000</button><button type="button" class="btn small" data-recheckadd="10000">+10.000</button></div>' +
     '<p class="task-meta">Για παρατήρηση: στα πόσα χλμ να ξαναελεγχθεί. Τα κουμπιά βάζουν τρέχοντα χλμ + διάστημα.</p>' +
+    '<label class="field">🔍 Επόμενος έλεγχος εργασίας στα χλμ<input id="te-nextinspect" type="number" inputmode="numeric" value="' + (task.nextInspectKm ?? '') + '" placeholder="π.χ. ' + ((v.odometer||0)+5000) + ' = +5.000 από τώρα"></label>' +
+    '<div class="btn-row"><button type="button" class="btn small" data-nextadd="1000">+1.000</button><button type="button" class="btn small" data-nextadd="3000">+3.000</button><button type="button" class="btn small" data-nextadd="5000">+5.000</button><button type="button" class="btn small" data-nextadd="10000">+10.000</button></div>' +
+    '<p class="task-meta">Για εργασία που ελέγξατε σήμερα χωρίς αλλαγή (π.χ. τακάκια εμπρός): στα πόσα χλμ να ξαναελεγχθεί. Εμφανίζεται στις Δουλειές service.</p>' +
     '<div class="field-row"><label class="field">Κάθε (χλμ)<input id="te-km" type="number" inputmode="numeric" value="' + (task.km ?? '') + '" placeholder="κενό = χωρίς όριο χλμ"></label>' +
     '<label class="field">Κάθε (μήνες)<input id="te-months" type="number" inputmode="numeric" value="' + (task.months ?? '') + '" placeholder="κενό = χωρίς όριο χρόνου"></label></div>' +
     '<p class="task-meta">Η εργασία λήγει όποιο όριο έρθει πρώτο. Παράδειγμα: λάδια 7500 χλμ / 12 μήνες.</p>' +
@@ -1107,6 +1118,9 @@ function openTaskEdit(v, task, asNote) {
   document.querySelectorAll('[data-recheckadd]').forEach((b) => b.addEventListener('click', () => {
     document.getElementById('te-recheck').value = (v.odometer || 0) + Number(b.getAttribute('data-recheckadd'));
   }));
+  document.querySelectorAll('[data-nextadd]').forEach((b) => b.addEventListener('click', () => {
+    document.getElementById('te-nextinspect').value = (v.odometer || 0) + Number(b.getAttribute('data-nextadd'));
+  }));
   document.getElementById('te-save').addEventListener('click', () => {
     const name = document.getElementById('te-name').value.trim();
     if (!name) { alert('Δώσε όνομα εργασίας.'); return; }
@@ -1116,13 +1130,14 @@ function openTaskEdit(v, task, asNote) {
     const imo = parseNum(document.getElementById('te-imo').value);
     const src = document.getElementById('te-source').value.trim();
     const recheckKm = parseNum(document.getElementById('te-recheck').value);
+    const nextInspectKm = parseNum(document.getElementById('te-nextinspect').value);
     const isNote = document.getElementById('te-note').checked;
     const nextNoteOrder = () => {
       const orders = v.tasks.filter(isNoteTask).map((n) => n.noteOrder ?? 0);
       return (orders.length ? Math.max(...orders) : 0) + 10;
     };
     if (isNew) v.tasks.push({ id: uid(), name, km, months, inspectKm: ikm, inspectMonths: imo, source: src, note: isNote, noteOrder: isNote ? nextNoteOrder() : null, recheckKm, snoozeDate: null, snoozeKm: null });
-    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.recheckKm = recheckKm; if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
+    else { task.name = name; task.km = km; task.months = months; task.inspectKm = ikm; task.inspectMonths = imo; task.source = src; task.recheckKm = recheckKm; task.nextInspectKm = nextInspectKm; if (isNote && task.noteOrder == null) task.noteOrder = nextNoteOrder(); task.note = isNote; }
     saveState(); closeModal(); render();
   });
 }
