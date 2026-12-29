@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '35 · 29/12/2026';
+const APP_VERSION = '36 · 29/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -250,6 +250,11 @@ function noteText(t) {
 }
 
 function taskStatus(vehicle, task) {
+  if (task.recheckKm != null && isNoteTask(task) && !task.noteDone) {
+    const remKm = vehicle.odometer != null ? task.recheckKm - vehicle.odometer : null;
+    const status = remKm != null && remKm < 0 ? 'overdue' : (remKm != null && remKm <= 500 ? 'soon' : 'ok');
+    return { status, last: { date: todayISO(), km: vehicle.odometer }, dueDate: null, dueKm: task.recheckKm, remKm, remDays: null, estDate: null, sortKey: status === 'overdue' ? 0 : status === 'soon' ? 1 : 2, urgency: remKm != null ? remKm / 15 : 99999, recheck: true };
+  }
   const last = lastEntryForTask(vehicle.id, task);
   if (!last) return { status: 'unknown', last: null, sortKey: 3 };
   const today = todayISO();
@@ -319,6 +324,7 @@ function statusChip(st) {
 }
 
 function dueText(vehicle, task, st) {
+  if (st.recheck) return '🔁 Επανέλεγχος παρατήρησης στα ' + fmtKm(st.dueKm) + (st.remKm != null ? (st.remKm >= 0 ? ' — απομένουν ' + fmtKm(st.remKm) : ' — πέρασες κατά ' + fmtKm(-st.remKm) + ', ώρα ελέγχου!') : '');
   if (!st.last) return 'Δεν έχει καταχωρηθεί ποτέ — τσέκαρέ την όταν γίνει.';
   const parts = [];
   parts.push('Τελευταία: ' + fmtDate(st.last.date) + (st.last.km != null ? ' · ' + fmtKm(st.last.km) : ''));
@@ -539,7 +545,7 @@ function renderVehicleDetail(v) {
     html += '<div class="btn-row"><button class="btn small" id="vd-addnote">＋ Νέα παρατήρηση</button></div></div>';
   }
 
-  const taskRows = v.tasks.filter((t) => !isNoteTask(t)).map((t) => ({ t, st: taskStatus(v, t) }))
+  const taskRows = v.tasks.filter((t) => !isNoteTask(t) || (t.recheckKm != null && !t.noteDone)).map((t) => ({ t, st: taskStatus(v, t) }))
     .sort((a, b) => (a.st.sortKey - b.st.sortKey) || ((a.st.urgency ?? 99999) - (b.st.urgency ?? 99999)));
   html += '<div class="card"><h3>🧰 Δουλειές service</h3>';
   taskRows.forEach(({ t, st }) => {
@@ -548,7 +554,7 @@ function renderVehicleDetail(v) {
       statusDot(st) +
       '<span class="task-line-name">' + esc(t.name) + '</span>' +
       '<span class="task-line-due">' + esc(shortDue(st)) + '</span>' +
-      '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>' +
+      (isNoteTask(t) ? '<button class="tick-btn small-tick" data-notedone="' + v.id + '|' + t.id + '" title="Ελέγχθηκε">✓</button>' : '<button class="tick-btn small-tick" data-tick="' + v.id + '|' + t.id + '" title="Έγινε">✓</button>') +
       '<span class="chev">' + (open ? '▾' : '▸') + '</span></div>';
     if (open) {
       const iv = [];
