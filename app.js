@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '36 · 29/12/2026';
+const APP_VERSION = '37 · 29/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -687,7 +687,13 @@ function renderVehicleDetail(v) {
         handle.removeEventListener('pointercancel', onUp);
         rows.forEach((r) => { r.style.transform = ''; });
         row.classList.remove('dragging');
-        if (toIdx !== fromIdx) { reorderNotes(v, fromIdx, toIdx); saveState(); }
+        if (toIdx !== fromIdx) {
+          const visual = v.tasks.filter(isNoteTask).sort((a, b) => ((a.noteDone ? 1 : 0) - (b.noteDone ? 1 : 0)) || ((a.noteOrder ?? 0) - (b.noteOrder ?? 0)));
+          const moved = visual.splice(fromIdx, 1)[0];
+          visual.splice(toIdx, 0, moved);
+          visual.forEach((n, i) => { n.noteOrder = i * 10; });
+          saveState();
+        }
         render();
       };
       handle.addEventListener('pointermove', onMove);
@@ -1086,6 +1092,9 @@ function openTaskEdit(v, task, asNote) {
   openModal('<h2>' + (isNew ? (asNote ? 'Νέα παρατήρηση' : 'Νέα εργασία service') : 'Επεξεργασία εργασίας') + '</h2>' +
     '<label class="field">Όνομα<input id="te-name" value="' + esc(task.name) + '"></label>' +
     '<label class="field check-field"><input type="checkbox" id="te-note"' + (noteChecked ? ' checked' : '') + '> ⚠️ Παρατήρηση για έλεγχο / να ρωτήσω τον μηχανικό (φαίνεται πάνω-πάνω, εκτός προγράμματος service)</label>' +
+    '<label class="field">🔁 Επανέλεγχος στα χλμ (παρατήρηση)<input id="te-recheck" type="number" inputmode="numeric" value="' + (task.recheckKm ?? '') + '" placeholder="π.χ. ' + ((v.odometer||0)+5000) + ' = +5.000 από τώρα"></label>' +
+    '<div class="btn-row"><button type="button" class="btn small" data-recheckadd="1000">+1.000</button><button type="button" class="btn small" data-recheckadd="3000">+3.000</button><button type="button" class="btn small" data-recheckadd="5000">+5.000</button><button type="button" class="btn small" data-recheckadd="10000">+10.000</button></div>' +
+    '<p class="task-meta">Για παρατήρηση: στα πόσα χλμ να ξαναελεγχθεί. Τα κουμπιά βάζουν τρέχοντα χλμ + διάστημα.</p>' +
     '<div class="field-row"><label class="field">Κάθε (χλμ)<input id="te-km" type="number" inputmode="numeric" value="' + (task.km ?? '') + '" placeholder="κενό = χωρίς όριο χλμ"></label>' +
     '<label class="field">Κάθε (μήνες)<input id="te-months" type="number" inputmode="numeric" value="' + (task.months ?? '') + '" placeholder="κενό = χωρίς όριο χρόνου"></label></div>' +
     '<p class="task-meta">Η εργασία λήγει όποιο όριο έρθει πρώτο. Παράδειγμα: λάδια 7500 χλμ / 12 μήνες.</p>' +
@@ -1093,9 +1102,6 @@ function openTaskEdit(v, task, asNote) {
     '<label class="field">Έλεγχος κάθε (μήνες)<input id="te-imo" type="number" inputmode="numeric" value="' + (task.inspectMonths ?? '') + '" placeholder="κενό = προεπιλογή"></label></div>' +
     '<p class="task-meta">Για δουλειές που κρίνονται με οπτικό έλεγχο (τακάκια, ελαστικά κ.λπ.): κάθε πότε να ξαναελέγχεται αν δεν χρειάζεται αλλαγή.</p>' +
     '<label class="field">Πηγή διαστήματος ή σχόλια παρατήρησης<textarea id="te-source" rows="2">' + esc(task.source || '') + '</textarea></label>' +
-    '<label class="field">🔁 Επανέλεγχος στα χλμ (παρατήρηση)<input id="te-recheck" type="number" inputmode="numeric" value="' + (task.recheckKm ?? '') + '" placeholder="π.χ. ' + ((v.odometer||0)+5000) + ' = +5.000 από τώρα"></label>' +
-    '<div class="btn-row"><button type="button" class="btn small" data-recheckadd="1000">+1.000</button><button type="button" class="btn small" data-recheckadd="3000">+3.000</button><button type="button" class="btn small" data-recheckadd="5000">+5.000</button><button type="button" class="btn small" data-recheckadd="10000">+10.000</button></div>' +
-    '<p class="task-meta">Για παρατήρηση: στα πόσα χλμ να ξαναελεγχθεί. Τα κουμπιά βάζουν τρέχοντα χλμ + διάστημα.</p>' +
     '<div class="btn-row"><button class="btn primary" id="te-save">Αποθήκευση</button>' +
     '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
   document.querySelectorAll('[data-recheckadd]').forEach((b) => b.addEventListener('click', () => {
