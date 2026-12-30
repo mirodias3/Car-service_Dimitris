@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '43 · 30/12/2026';
+const APP_VERSION = '44 · 30/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1585,9 +1585,12 @@ async function mergeBackup(file) {
       if ((iv.odometer || 0) > (cur.odometer || 0)) cur.odometer = iv.odometer;
       ['name', 'model', 'year', 'plate', 'vin', 'notes'].forEach((k) => { if (iv[k]) cur[k] = iv[k]; });
     });
-    const hIds = {};
-    (state.history || []).forEach((h) => { hIds[h.id] = 1; });
-    (inc.history || []).forEach((h) => { if (!hIds[h.id]) { state.history.push(h); addedH++; } });
+    const hById = {};
+    (state.history || []).forEach((h) => { hById[h.id] = h; });
+    (inc.history || []).forEach((h) => {
+      if (!hById[h.id]) { state.history.push(h); hById[h.id] = h; addedH++; }
+      else if (JSON.stringify(hById[h.id]) !== JSON.stringify(h)) { Object.assign(hById[h.id], h); }
+    });
     if (payload.photos) {
       for (const pid of Object.keys(payload.photos)) await photoPut(pid, dataURLToBlob(payload.photos[pid]));
     }
