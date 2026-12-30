@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '44 · 30/12/2026';
+const APP_VERSION = '45 · 30/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1203,7 +1203,7 @@ function openHistoryMenu(h) {
   document.getElementById('hm-delete').addEventListener('click', async () => {
     if (!confirm('Διαγραφή αυτής της καταχώρησης;')) return;
     for (const pid of (h.photoIds || [])) await photoDelete(pid);
-    state.history = state.history.filter((x) => x.id !== h.id);
+    (state.deletedHistoryIds = state.deletedHistoryIds || []).push(h.id); state.history = state.history.filter((x) => x.id !== h.id);
     saveState(); closeModal(); render();
   });
   document.getElementById('hm-edit').addEventListener('click', () => {
@@ -1585,9 +1585,12 @@ async function mergeBackup(file) {
       if ((iv.odometer || 0) > (cur.odometer || 0)) cur.odometer = iv.odometer;
       ['name', 'model', 'year', 'plate', 'vin', 'notes'].forEach((k) => { if (iv[k]) cur[k] = iv[k]; });
     });
+    const tomb = new Set([...(state.deletedHistoryIds || []), ...(inc.deletedHistoryIds || [])]);
+    state.deletedHistoryIds = [...tomb];
+    state.history = (state.history || []).filter((h) => !tomb.has(h.id));
     const hById = {};
     (state.history || []).forEach((h) => { hById[h.id] = h; });
-    (inc.history || []).forEach((h) => {
+    (inc.history || []).filter((h) => !tomb.has(h.id)).forEach((h) => {
       if (!hById[h.id]) { state.history.push(h); hById[h.id] = h; addedH++; }
       else if (JSON.stringify(hById[h.id]) !== JSON.stringify(h)) { Object.assign(hById[h.id], h); }
     });
@@ -1996,10 +1999,10 @@ function openAskAI(v, preset) {
       '6. Πραγματικά links για how-to video/σχέδια (όχι οδηγία να ψάξω μόνος μου).\n' +
       'Όπου τα manual δεν καλύπτουν κάτι, πες το ρητά και συμπλήρωσε από ίντερνετ/γενική πρακτική, ξεχωρίζοντας τις πηγές.';
     const yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(v.name + ' ' + v.model + ' ' + q + ' how to');
-    if (dest === 'copy') {
+    if (dest === 'copy' || dest === 'gemini') {
       try { await navigator.clipboard.writeText(prompt); } catch (e) {}
-      st.innerHTML = '✅ Αντιγράφηκε (' + excerpts.length + ' αποσπάσματα). Άνοιξε τη Σούλα και κόλλησέ το. <a href="' + yt + '" target="_blank" rel="noopener">▶ Video στο YouTube</a>';
-      window.open('https://muse.ai', '_blank');
+      st.innerHTML = '✅ Αντιγράφηκε (' + excerpts.length + ' αποσπάσματα). Κόλλησέ το στο πλαίσιο του AI (παρατεταμένο πάτημα → Επικόλληση). <a href="' + yt + '" target="_blank" rel="noopener">▶ Video στο YouTube</a>';
+      window.open(dest === 'gemini' ? 'https://gemini.google.com/app' : 'https://muse.ai', '_blank');
       return;
     }
     const urls = { gemini: 'https://gemini.google.com/app?q=', chatgpt: 'https://chatgpt.com/?q=', claude: 'https://claude.ai/new?q=' };
