@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '41 · 30/12/2026';
+const APP_VERSION = '42 · 30/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -504,7 +504,8 @@ function renderVehicleDetail(v) {
     '<button class="btn small" id="vd-addhist">➕ Νέα καταχώρηση</button>' +
     '<button class="btn small" id="vd-parts">🔎 Εύρεση ανταλλακτικού</button>' +
     '<button class="btn small" id="vd-edit">✏️ Επεξεργασία οχήματος</button>' +
-    '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
+     '<button class="btn small" id="vd-tasks">🛠 Πρόγραμμα service</button>' +
+    '<button class="btn small" id="vd-fixkm">🔧 Διόρθωση χλμ εγγραφών</button>' +
     '</div></div>';
 
   html += renderManualCard(v);
@@ -617,6 +618,21 @@ function renderVehicleDetail(v) {
   document.getElementById('vd-addhist').addEventListener('click', () => openHistoryForm(v.id));
   document.getElementById('vd-edit').addEventListener('click', () => openVehicleForm(v));
   document.getElementById('vd-tasks').addEventListener('click', () => openTasksEditor(v));
+  document.getElementById('vd-fixkm').addEventListener('click', () => {
+    const from = prompt('Ποια λάθος τιμή χλμ να διορθωθεί στις εγγραφές αυτού του οχήματος;', '267000');
+    if (from === null) return;
+    const to = prompt('Νέα τιμή χλμ:', '261000');
+    if (to === null) return;
+    const f = parseInt(String(from).replace(/[^0-9]/g,''),10), t = parseInt(String(to).replace(/[^0-9]/g,''),10);
+    if (!f || !t) { alert('Δώσε αριθμούς χλμ.'); return; }
+    const hits = state.history.filter((h) => h.vehicleId === v.id && h.km === f);
+    if (!hits.length) { alert('Δεν βρέθηκε καμία εγγραφή με ' + f.toLocaleString('el-GR') + ' χλμ σε αυτό το όχημα.'); return; }
+    if (!confirm('Θα αλλάξουν ' + hits.length + ' εγγραφές από ' + f.toLocaleString('el-GR') + ' σε ' + t.toLocaleString('el-GR') + ' χλμ. Συνέχεια;')) return;
+    hits.forEach((h) => { h.km = t; });
+    if (v.odometer === f) v.odometer = t;
+    saveState(); render();
+    alert('Διορθώθηκαν ' + hits.length + ' εγγραφές.');
+  });
   const addNoteBtn = document.getElementById('vd-addnote');
   if (addNoteBtn) addNoteBtn.addEventListener('click', () => openTaskEdit(v, null, true));
   el.querySelectorAll('[data-noteedit]').forEach((b) => b.addEventListener('click', () => {
