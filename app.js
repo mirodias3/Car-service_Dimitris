@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '40 · 30/12/2026';
+const APP_VERSION = '41 · 30/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1936,7 +1936,7 @@ function openAskAI(v, preset) {
     '<p class="task-meta">Η εφαρμογή ψάχνει πρώτα στα manual του οχήματος και ετοιμάζει ερώτηση με τα σχετικά αποσπάσματα, όχημα και χλμ. Διαλέγεις πού θα σταλεί.</p>' +
     '<label class="field">Ερώτηση<input id="ai-q" value="' + esc(preset || '') + '" placeholder="π.χ. αλλαγή ακρόμπαρου"></label>' +
     '<label class="field">AI<select id="ai-choice">' +
-    '<option value="copy"' + (choice === 'copy' ? ' selected' : '') + '>📋 Αντιγραφή (για Σούλα/Muse ή όπου θες)</option>' +
+    '<option value="copy"' + (choice === 'copy' ? ' selected' : '') + '>Σούλα / Muse (αντιγραφή + άνοιγμα)</option>' +
     '<option value="gemini"' + (choice === 'gemini' ? ' selected' : '') + '>Gemini</option>' +
     '<option value="chatgpt"' + (choice === 'chatgpt' ? ' selected' : '') + '>ChatGPT</option>' +
     '<option value="claude"' + (choice === 'claude' ? ' selected' : '') + '>Claude</option></select></label>' +
@@ -1951,7 +1951,7 @@ function openAskAI(v, preset) {
     const st = document.getElementById('ai-status');
     st.textContent = 'Αναζήτηση στα manual…';
     let excerpts = [];
-    try { if (typeof window.manualExcerpts === 'function') excerpts = await window.manualExcerpts(manualScopeFor(v), q, 6); } catch (e) {}
+    try { if (typeof window.manualExcerpts === 'function') excerpts = await window.manualExcerpts(manualScopeFor(v), q, 4); } catch (e) {}
     const hist = state.history.filter((h) => h.vehicleId === v.id).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8)
       .map((h) => '- ' + h.date + ' · ' + (h.km != null ? fmtKm(h.km) : '') + ' · ' + h.taskName).join('\n');
     const prompt = 'Είσαι έμπειρος μηχανικός αυτοκινήτων. Απάντα στα ελληνικά, ουσιαστικά και πρακτικά, όχι με παράθεση σελίδων.\n\n' +
@@ -1968,11 +1968,13 @@ function openAskAI(v, preset) {
       '3. Βήματα εργασίας με ροπές σύσφιξης από το manual, εργαλεία, δυσκολία και χρόνος.\n' +
       '4. Τι να προσέξω / συνηθισμένα λάθη, και αν χρειάζεται ευθυγράμμιση ή άλλη ρύθμιση μετά.\n' +
       '5. Εκτιμώμενο κόστος ανταλλακτικών στην Ελλάδα και κόστος εργασίας σε συνεργείο.\n' +
-      '6. Links για how-to video/σχέδια αν υπάρχουν.\n' +
+      '6. Πραγματικά links για how-to video/σχέδια (όχι οδηγία να ψάξω μόνος μου).\n' +
       'Όπου τα manual δεν καλύπτουν κάτι, πες το ρητά και συμπλήρωσε από ίντερνετ/γενική πρακτική, ξεχωρίζοντας τις πηγές.';
+    const yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(v.name + ' ' + v.model + ' ' + q + ' how to');
     if (dest === 'copy') {
-      try { await navigator.clipboard.writeText(prompt); st.textContent = '✅ Αντιγράφηκε (' + excerpts.length + ' αποσπάσματα manual). Κόλλησέ το στη Σούλα ή όπου θες.'; }
-      catch (e) { st.textContent = 'Δεν έγινε αντιγραφή — δοκίμασε ξανά.'; }
+      try { await navigator.clipboard.writeText(prompt); } catch (e) {}
+      st.innerHTML = '✅ Αντιγράφηκε (' + excerpts.length + ' αποσπάσματα). Άνοιξε τη Σούλα και κόλλησέ το. <a href="' + yt + '" target="_blank" rel="noopener">▶ Video στο YouTube</a>';
+      window.open('https://muse.ai', '_blank');
       return;
     }
     const urls = { gemini: 'https://gemini.google.com/app?q=', chatgpt: 'https://chatgpt.com/?q=', claude: 'https://claude.ai/new?q=' };
@@ -1982,7 +1984,7 @@ function openAskAI(v, preset) {
       window.open(urls[dest].split('?')[0], '_blank');
       return;
     }
-    st.textContent = 'Ανοίγει με ' + excerpts.length + ' αποσπάσματα manual…';
+    st.innerHTML = 'Ανοίγει με ' + excerpts.length + ' αποσπάσματα manual… <a href="' + yt + '" target="_blank" rel="noopener">▶ Video στο YouTube</a>';
     window.open(urls[dest] + encodeURIComponent(prompt), '_blank');
   });
 }

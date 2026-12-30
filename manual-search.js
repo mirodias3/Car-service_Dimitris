@@ -24,7 +24,7 @@
     ['βενζιν', ['fuel']], ['εξατμισ', ['exhaust']], ['αισθητηρ', ['sensor']], ['ασφαλει', ['fuse']],
     ['λαμπα', ['bulb']], ['υαλοκαθαρ', ['wiper']], ['κλιματισμ', ['air', 'conditioning']], ['αερα', ['air']],
     ['τιμονι', ['steering']], ['ημιαξον', ['axle']], ['φουσκα', ['boot']], ['στεγανοποι', ['seal']],
-    ['φλαντζα', ['gasket']], ['ρουλεμαν', ['bearing']], ['ποσοτητα', ['capacity']], ['κινητηρ', ['engine']], ['υγρ', ['fluid']], ['ελαστικ', ['tire']], ['καμπιν', ['cabin']], ['ανεμιστηρ', ['fan']], ['ψυγειο', ['radiator']], ['χωρητικοτητα', ['capacity']], ['ακρομπαρ', ['tie', 'rod', 'end']], ['μπαλακι', ['ball', 'joint']], ['ψαλιδ', ['control', 'arm']], ['ημιαξον', ['drive', 'shaft']], ['ρουλεμαν', ['bearing']], ['αμορτισερ', ['shock', 'absorber']], ['κρεμαγιερ', ['steering', 'rack']], ['ευθυγραμμισ', ['alignment']], ['ζυγοσταθμισ', ['balance']]
+    ['φλαντζα', ['gasket']], ['ρουλεμαν', ['bearing']], ['ποσοτητα', ['capacity']], ['κινητηρ', ['engine']], ['υγρ', ['fluid']], ['ελαστικ', ['tire']], ['καμπιν', ['cabin']], ['ανεμιστηρ', ['fan']], ['ψυγειο', ['radiator']], ['χωρητικοτητα', ['capacity']], ['ακρομπαρ', ['tie', 'rod', 'end']], ['μπαλακι', ['ball', 'joint']], ['ψαλιδ', ['control', 'arm']], ['ημιαξον', ['drive', 'shaft']], ['ρουλεμαν', ['bearing']], ['αμορτισερ', ['shock', 'absorber']], ['κρεμαγιερ', ['steering', 'rack']], ['ευθυγραμμισ', ['alignment']], ['ζυγοσταθμισ', ['balance']], ['καπο', ['hood']], ['κλειδαρι', ['lock', 'latch']], ['ντιζα', ['cable']], ['πορτ', ['door']], ['παραθυρ', ['window']], ['καθρεφτ', ['mirror']], ['προφυλακτηρ', ['bumper']], ['φτερο', ['fender']], ['ταμπλο', ['instrument', 'panel']], ['καθισμ', ['seat']], ['ζωνη', ['seat', 'belt']], ['αεροσακ', ['airbag']], ['κλιματισμ', ['air', 'conditioning']], ['καλοριφερ', ['heater']], ['ψυγειο', ['radiator']], ['βεντιλατερ', ['cooling', 'fan']], ['αντλια', ['pump']], ['μπεκ', ['injector']], ['πεταλουδ', ['throttle']], ['λαμδα', ['oxygen', 'sensor']], ['καταλυτ', ['catalytic']], ['τουρμπ', ['turbo']], ['δισκοπλατ', ['clutch', 'disc']], ['βολαν', ['flywheel']], ['σασμαν', ['transmission']], ['διαφορικ', ['differential']], ['κεντρικ', ['propeller', 'shaft']], ['σταυρ', ['universal', 'joint']]
   ];
   function translateTerm(t) {
     for (const [k, en] of GLOSSARY) if (t.startsWith(k)) return en;
@@ -400,7 +400,7 @@
       const key = res.mi + ':' + res.page;
       if (seen.has(key)) continue; seen.add(key);
       const m = idx.manuals[res.mi];
-      const text = (m.pages[res.page - 1] || '').replace(/\s+/g, ' ').trim().slice(0, 1800);
+      const text = (m.pages[res.page - 1] || '').replace(/\s+/g, ' ').trim().slice(0, 900);
       if (text.length < 40) continue;
       out.push({ manual: m.title || m.file || 'Manual', page: res.page, text });
       if (out.length >= (maxPages || 6)) break;
