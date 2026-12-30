@@ -24,7 +24,7 @@
     ['βενζιν', ['fuel']], ['εξατμισ', ['exhaust']], ['αισθητηρ', ['sensor']], ['ασφαλει', ['fuse']],
     ['λαμπα', ['bulb']], ['υαλοκαθαρ', ['wiper']], ['κλιματισμ', ['air', 'conditioning']], ['αερα', ['air']],
     ['τιμονι', ['steering']], ['ημιαξον', ['axle']], ['φουσκα', ['boot']], ['στεγανοποι', ['seal']],
-    ['φλαντζα', ['gasket']], ['ρουλεμαν', ['bearing']], ['ποσοτητα', ['capacity']], ['κινητηρ', ['engine']], ['υγρ', ['fluid']], ['ελαστικ', ['tire']], ['καμπιν', ['cabin']], ['ανεμιστηρ', ['fan']], ['ψυγειο', ['radiator']], ['χωρητικοτητα', ['capacity']]
+    ['φλαντζα', ['gasket']], ['ρουλεμαν', ['bearing']], ['ποσοτητα', ['capacity']], ['κινητηρ', ['engine']], ['υγρ', ['fluid']], ['ελαστικ', ['tire']], ['καμπιν', ['cabin']], ['ανεμιστηρ', ['fan']], ['ψυγειο', ['radiator']], ['χωρητικοτητα', ['capacity']], ['ακρομπαρ', ['tie', 'rod', 'end']], ['μπαλακι', ['ball', 'joint']], ['ψαλιδ', ['control', 'arm']], ['ημιαξον', ['drive', 'shaft']], ['ρουλεμαν', ['bearing']], ['αμορτισερ', ['shock', 'absorber']], ['κρεμαγιερ', ['steering', 'rack']], ['ευθυγραμμισ', ['alignment']], ['ζυγοσταθμισ', ['balance']]
   ];
   function translateTerm(t) {
     for (const [k, en] of GLOSSARY) if (t.startsWith(k)) return en;
@@ -391,6 +391,22 @@
     } catch (err) { openSearch(); }
   });
   window.openManualSearch = openSearch;
+  window.manualExcerpts = async function (scope, query, maxPages) {
+    await loadIndex();
+    const r = runSearch(query, scope);
+    const out = [];
+    const seen = new Set();
+    for (const res of r.results) {
+      const key = res.mi + ':' + res.page;
+      if (seen.has(key)) continue; seen.add(key);
+      const m = idx.manuals[res.mi];
+      const text = (m.pages[res.page - 1] || '').replace(/\s+/g, ' ').trim().slice(0, 1800);
+      if (text.length < 40) continue;
+      out.push({ manual: m.title || m.file || 'Manual', page: res.page, text });
+      if (out.length >= (maxPages || 6)) break;
+    }
+    return out;
+  };
   window.extractPdfText = async function (arrayBuffer, onProgress) {
     const lib = await loadPdfjs();
     const doc = await lib.getDocument({ data: arrayBuffer.slice(0) }).promise;

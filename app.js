@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '39 · 29/12/2026';
+const APP_VERSION = '40 · 30/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -540,6 +540,7 @@ function renderVehicleDetail(v) {
           '<button class="btn small" data-notedown="' + v.id + '|' + t.id + '">⬇ Λιγότερο επείγον</button>' +
           '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
           '<button class="btn small" data-msearch="' + v.id + '|' + t.id + '">📚 Ψάξε στα manual</button>' +
+          '<button class="btn small" data-askai="' + v.id + '|' + t.id + '">🤖 Ρώτα AI</button>' +
           '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' +
           '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
           '</div></div>';
@@ -572,6 +573,7 @@ function renderVehicleDetail(v) {
         '<button class="btn small" data-inspect="' + v.id + '|' + t.id + '">🔍 Έλεγχος OK</button>' +
         '<button class="btn small" data-parts="' + v.id + '|' + t.id + '">🔎 Ανταλλακτικό</button>' +
         '<button class="btn small" data-msearch="' + v.id + '|' + t.id + '">📚 Ψάξε στα manual</button>' +
+          '<button class="btn small" data-askai="' + v.id + '|' + t.id + '">🤖 Ρώτα AI</button>' +
         '<button class="btn small" data-manual="' + v.id + '|' + t.id + '">📖 Manual</button>' +
         '<button class="btn small" data-taskmenu="' + v.id + '|' + t.id + '">⋯ Περισσότερα</button>' +
         '</div></div>';
@@ -731,6 +733,11 @@ function renderVehicleDetail(v) {
   el.querySelectorAll('[data-taskmenu]').forEach((b) => b.addEventListener('click', () => {
     const tid = b.getAttribute('data-taskmenu').split('|')[1];
     openTaskMenu(v, v.tasks.find((t) => t.id === tid));
+  }));
+  el.querySelectorAll('[data-askai]').forEach((b) => b.addEventListener('click', () => {
+    const tid = b.getAttribute('data-askai').split('|')[1];
+    const t = v.tasks.find((x) => x.id === tid);
+    openAskAI(v, t ? t.name : '');
   }));
   el.querySelectorAll('[data-expand]').forEach((row) => row.addEventListener('click', (e) => {
     if (e.target.closest('button')) return;
@@ -1922,10 +1929,68 @@ async function renderPersonalManuals(v) {
   } catch (e) { el.innerHTML = '<div class="task-meta">⚠️ ' + esc(e.message) + '</div>'; }
 }
 
+
+function openAskAI(v, preset) {
+  const choice = localStorage.getItem('aiChoice') || 'copy';
+  openModal('<h2>🤖 Ρώτα AI — ' + esc(v.name) + '</h2>' +
+    '<p class="task-meta">Η εφαρμογή ψάχνει πρώτα στα manual του οχήματος και ετοιμάζει ερώτηση με τα σχετικά αποσπάσματα, όχημα και χλμ. Διαλέγεις πού θα σταλεί.</p>' +
+    '<label class="field">Ερώτηση<input id="ai-q" value="' + esc(preset || '') + '" placeholder="π.χ. αλλαγή ακρόμπαρου"></label>' +
+    '<label class="field">AI<select id="ai-choice">' +
+    '<option value="copy"' + (choice === 'copy' ? ' selected' : '') + '>📋 Αντιγραφή (για Σούλα/Muse ή όπου θες)</option>' +
+    '<option value="gemini"' + (choice === 'gemini' ? ' selected' : '') + '>Gemini</option>' +
+    '<option value="chatgpt"' + (choice === 'chatgpt' ? ' selected' : '') + '>ChatGPT</option>' +
+    '<option value="claude"' + (choice === 'claude' ? ' selected' : '') + '>Claude</option></select></label>' +
+    '<div id="ai-status" class="task-meta"></div>' +
+    '<div class="btn-row"><button class="btn primary" id="ai-go">Ετοίμασε και στείλε</button>' +
+    '<button class="btn" onclick="closeModal()">Άκυρο</button></div>');
+  document.getElementById('ai-go').addEventListener('click', async () => {
+    const q = document.getElementById('ai-q').value.trim();
+    if (!q) { alert('Γράψε ερώτηση.'); return; }
+    const dest = document.getElementById('ai-choice').value;
+    localStorage.setItem('aiChoice', dest);
+    const st = document.getElementById('ai-status');
+    st.textContent = 'Αναζήτηση στα manual…';
+    let excerpts = [];
+    try { if (typeof window.manualExcerpts === 'function') excerpts = await window.manualExcerpts(manualScopeFor(v), q, 6); } catch (e) {}
+    const hist = state.history.filter((h) => h.vehicleId === v.id).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8)
+      .map((h) => '- ' + h.date + ' · ' + (h.km != null ? fmtKm(h.km) : '') + ' · ' + h.taskName).join('\n');
+    const prompt = 'Είσαι έμπειρος μηχανικός αυτοκινήτων. Απάντα στα ελληνικά, ουσιαστικά και πρακτικά, όχι με παράθεση σελίδων.\n\n' +
+      'ΟΧΗΜΑ: ' + [v.name, v.model, v.year, v.engine, v.plate].filter(Boolean).join(' · ') + '\n' +
+      (v.vin ? 'VIN: ' + v.vin + '\n' : '') +
+      'Τρέχοντα χλμ: ' + fmtKm(v.odometer) + '\n' +
+      (hist ? 'Πρόσφατο ιστορικό:\n' + hist + '\n' : '') +
+      '\nΕΡΩΤΗΣΗ: ' + q + '\n\n' +
+      (excerpts.length ? 'ΑΠΟΣΠΑΣΜΑΤΑ ΑΠΟ ΤΑ MANUAL ΤΟΥ ΟΧΗΜΑΤΟΣ (πρωταρχική πηγή — βασίσου πρώτα σε αυτά και ανάφερε manual/σελίδα):\n' +
+        excerpts.map((e, i) => '[' + (i + 1) + '] ' + e.manual + ', σελ. ' + e.page + ':\n' + e.text).join('\n\n') + '\n\n'
+        : 'Δεν βρέθηκαν σχετικά αποσπάσματα στα manual μου — πες το καθαρά και συνέχισε με γενική γνώση/ίντερνετ.\n\n') +
+      'ΖΗΤΟΥΜΕΝΗ ΑΠΑΝΤΗΣΗ:\n1. Τι ακριβώς χρειάζεται και γιατί (διάγνωση/έλεγχος πρώτα, αν ταιριάζει).\n' +
+      '2. Ανταλλακτικά με κωδικούς OEM/ισοδύναμα και τι άλλο αλλάζεται μαζί (φούσκες, παξιμάδια, ασφάλειες).\n' +
+      '3. Βήματα εργασίας με ροπές σύσφιξης από το manual, εργαλεία, δυσκολία και χρόνος.\n' +
+      '4. Τι να προσέξω / συνηθισμένα λάθη, και αν χρειάζεται ευθυγράμμιση ή άλλη ρύθμιση μετά.\n' +
+      '5. Εκτιμώμενο κόστος ανταλλακτικών στην Ελλάδα και κόστος εργασίας σε συνεργείο.\n' +
+      '6. Links για how-to video/σχέδια αν υπάρχουν.\n' +
+      'Όπου τα manual δεν καλύπτουν κάτι, πες το ρητά και συμπλήρωσε από ίντερνετ/γενική πρακτική, ξεχωρίζοντας τις πηγές.';
+    if (dest === 'copy') {
+      try { await navigator.clipboard.writeText(prompt); st.textContent = '✅ Αντιγράφηκε (' + excerpts.length + ' αποσπάσματα manual). Κόλλησέ το στη Σούλα ή όπου θες.'; }
+      catch (e) { st.textContent = 'Δεν έγινε αντιγραφή — δοκίμασε ξανά.'; }
+      return;
+    }
+    const urls = { gemini: 'https://gemini.google.com/app?q=', chatgpt: 'https://chatgpt.com/?q=', claude: 'https://claude.ai/new?q=' };
+    if (prompt.length > 7000) {
+      try { await navigator.clipboard.writeText(prompt); } catch (e) {}
+      st.textContent = 'Το prompt είναι μεγάλο για σύνδεσμο — αντιγράφηκε, άνοιξε το AI και κόλλησέ το.';
+      window.open(urls[dest].split('?')[0], '_blank');
+      return;
+    }
+    st.textContent = 'Ανοίγει με ' + excerpts.length + ' αποσπάσματα manual…';
+    window.open(urls[dest] + encodeURIComponent(prompt), '_blank');
+  });
+}
+
 function renderManualCard(v) {
   v.parts = v.parts || []; v.specs = v.specs || []; v.manuals = v.manuals || [];
   let h = '<div class="card"><h3>📖 Manual</h3>';
-  h += '<div class="btn-row"><button class="btn primary" id="vd-msearch">📚 Αναζήτηση στο manual</button></div>' +
+  h += '<div class="btn-row"><button class="btn primary" id="vd-msearch">📚 Αναζήτηση στο manual</button><button class="btn primary" id="vd-askai">🤖 Ρώτα AI</button></div>' +
     '<p class="task-meta">Ψάχνει σε όλες τις σελίδες του manual αυτού του οχήματος και ανοίγει τη σελίδα μέσα στην εφαρμογή.</p>';
   const offMeta = offlineMeta()[manualScopeFor(v)];
   h += '<div class="task-meta" id="vd-offstatus">' + (offMeta
@@ -2026,6 +2091,7 @@ function bindPartsSpecs(el, v) {
   on('[data-psearch]', (b) => openPartSearch(v, v.parts.find((p) => p.id === b.getAttribute('data-psearch')).name.toLowerCase()));
   document.getElementById('vd-madd').addEventListener('click', () => openManualForm(v, null));
   const msb = document.getElementById('vd-msearch'); if (msb) msb.addEventListener('click', () => openVehicleManualSearch(v));
+  const aib = document.getElementById('vd-askai'); if (aib) aib.addEventListener('click', () => openAskAI(v, ''));
   const offStatus = document.getElementById('vd-offstatus');
   const offDl = document.getElementById('vd-offdl');
   if (offDl) offDl.addEventListener('click', () => downloadManualsOffline(v, offStatus, offDl));
