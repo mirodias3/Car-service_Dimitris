@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '42 · 30/12/2026';
+const APP_VERSION = '43 · 30/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -619,19 +619,25 @@ function renderVehicleDetail(v) {
   document.getElementById('vd-edit').addEventListener('click', () => openVehicleForm(v));
   document.getElementById('vd-tasks').addEventListener('click', () => openTasksEditor(v));
   document.getElementById('vd-fixkm').addEventListener('click', () => {
-    const from = prompt('Ποια λάθος τιμή χλμ να διορθωθεί στις εγγραφές αυτού του οχήματος;', '267000');
-    if (from === null) return;
-    const to = prompt('Νέα τιμή χλμ:', '261000');
+    const crit = prompt('Ποιες εγγραφές να διορθωθούν;\n• Ακριβώς: 267000\n• Ξεκινούν από: 267\n• Πάνω από: >261631\n• Κάτω από: <200000', '>261631');
+    if (crit === null) return;
+    const to = prompt('Νέα τιμή χλμ για όλες αυτές:', '261000');
     if (to === null) return;
-    const f = parseInt(String(from).replace(/[^0-9]/g,''),10), t = parseInt(String(to).replace(/[^0-9]/g,''),10);
-    if (!f || !t) { alert('Δώσε αριθμούς χλμ.'); return; }
-    const hits = state.history.filter((h) => h.vehicleId === v.id && h.km === f);
-    if (!hits.length) { alert('Δεν βρέθηκε καμία εγγραφή με ' + f.toLocaleString('el-GR') + ' χλμ σε αυτό το όχημα.'); return; }
-    if (!confirm('Θα αλλάξουν ' + hits.length + ' εγγραφές από ' + f.toLocaleString('el-GR') + ' σε ' + t.toLocaleString('el-GR') + ' χλμ. Συνέχεια;')) return;
+    const t = parseInt(String(to).replace(/[^0-9]/g,''),10);
+    if (!t) { alert('Δώσε αριθμό χλμ.'); return; }
+    const c = String(crit).trim();
+    let match, desc;
+    if (c.startsWith('>')) { const n=parseInt(c.slice(1).replace(/[^0-9]/g,''),10); match=(km)=>km>n; desc='πάνω από '+n.toLocaleString('el-GR'); }
+    else if (c.startsWith('<')) { const n=parseInt(c.slice(1).replace(/[^0-9]/g,''),10); match=(km)=>km<n; desc='κάτω από '+n.toLocaleString('el-GR'); }
+    else if (c.replace(/[^0-9]/g,'').length<=4) { const pre=c.replace(/[^0-9]/g,''); match=(km)=>String(km).startsWith(pre); desc='που ξεκινούν από '+pre; }
+    else { const n=parseInt(c.replace(/[^0-9]/g,''),10); match=(km)=>km===n; desc='ακριβώς '+n.toLocaleString('el-GR'); }
+    const hits = state.history.filter((h) => h.vehicleId === v.id && h.km && match(h.km));
+    if (!hits.length) { alert('Δεν βρέθηκε καμία εγγραφή ' + desc + ' σε αυτό το όχημα.'); return; }
+    const list = hits.slice(0,15).map((h)=>'• '+(h.date||'')+' · '+h.km.toLocaleString('el-GR')+' χλμ').join('\n');
+    if (!confirm('Βρέθηκαν '+hits.length+' εγγραφές '+desc+':\n'+list+(hits.length>15?'\n…και άλλες '+(hits.length-15):'')+'\n\nΌλες να γίνουν '+t.toLocaleString('el-GR')+' χλμ;')) return;
     hits.forEach((h) => { h.km = t; });
-    if (v.odometer === f) v.odometer = t;
     saveState(); render();
-    alert('Διορθώθηκαν ' + hits.length + ' εγγραφές.');
+    alert('Διορθώθηκαν ' + hits.length + ' εγγραφές σε ' + t.toLocaleString('el-GR') + ' χλμ.');
   });
   const addNoteBtn = document.getElementById('vd-addnote');
   if (addNoteBtn) addNoteBtn.addEventListener('click', () => openTaskEdit(v, null, true));
