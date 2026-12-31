@@ -2,7 +2,7 @@
 /* Service Αυτοκινήτων — PWA, όλα τα δεδομένα τοπικά (localStorage + IndexedDB) */
 
 const LS_KEY = 'carServiceApp.v1';
-const APP_VERSION = '46 · 30/12/2026';
+const APP_VERSION = '47 · 31/12/2026';
 const DAY = 86400000;
 
 const DEFAULT_TASKS = [
@@ -1522,19 +1522,25 @@ async function githubRestore() {
 }
 
 /* ---------- Backup ---------- */
-async function exportBackup() {
+async function exportBackup(onlyVehicleId) {
+  const only = onlyVehicleId ? state.vehicles.find((v) => v.id === onlyVehicleId) : null;
+  const history = only ? state.history.filter((h) => h.vehicleId === only.id) : state.history;
   const photos = {};
-  for (const h of state.history) {
+  for (const h of history) {
     for (const pid of (h.photoIds || [])) {
       const blob = await photoGet(pid);
       if (blob) photos[pid] = await blobToDataURL(blob);
     }
   }
-  const payload = { app: 'car-service', version: 1, exportedAt: new Date().toISOString(), state, photos };
+  const exportState = only
+    ? { vehicles: [only], history, deletedHistoryIds: state.deletedHistoryIds || [] }
+    : state;
+  const payload = { app: 'car-service', version: 1, exportedAt: new Date().toISOString(), state: exportState, photos };
   const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'car-service-backup-' + todayISO() + '.json';
+  const slug = only ? only.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : 'backup';
+  a.download = 'car-service-' + (slug || 'vehicle') + '-' + todayISO() + '.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
@@ -1607,6 +1613,7 @@ function openSettings() {
     '<p>Όλα τα δεδομένα μένουν <b>τοπικά</b> στη συσκευή σου (localStorage + IndexedDB). Κανένας λογαριασμός, κανένα cloud.</p>' +
     '<div class="btn-row">' +
     '<button class="btn primary" id="set-export">⬇️ Εξαγωγή αντιγράφου (JSON)</button>' +
+    state.vehicles.map((v) => '<button class="btn" data-export-vehicle="' + esc(v.id) + '">⬇️ Εξαγωγή μόνο ' + esc(v.name) + ' (JSON)</button>').join('') +
      '<button class="btn" id="set-import">⬆️ Επαναφορά από αντίγραφο</button>' +
     '<button class="btn" id="set-merge">🔀 Συγχώνευση αντιγράφου</button>' +
     '<button class="btn" id="set-joplin">📥 Εισαγωγή από Joplin (.md)</button>' +
@@ -1627,7 +1634,9 @@ function openSettings() {
     '<h3>Έκδοση εφαρμογής</h3><p class="task-meta">Έκδοση ' + APP_VERSION + '. Αν δεν βλέπεις αυτή την έκδοση μετά από ενημέρωση, πάτα το κουμπί ενημέρωσης — καθαρίζει μόνο την προσωρινή μνήμη, τα δεδομένα σου μένουν.</p>' +
     '<div class="btn-row"><button class="btn" id="set-update">🔄 Έλεγχος για ενημέρωση</button></div>' +
     '<div class="btn-row"><button class="btn" onclick="closeModal()">Κλείσιμο</button></div>');
-  document.getElementById('set-export').addEventListener('click', exportBackup);
+  document.getElementById('set-export').addEventListener('click', () => exportBackup());
+  document.querySelectorAll('[data-export-vehicle]').forEach((b) =>
+    b.addEventListener('click', () => exportBackup(b.getAttribute('data-export-vehicle'))));
   document.getElementById('set-import').addEventListener('click', () => document.getElementById('backup-input').click());
   document.getElementById('set-merge').addEventListener('click', () => document.getElementById('merge-input').click());
   document.getElementById('set-joplin').addEventListener('click', () => document.getElementById('joplin-input').click());
